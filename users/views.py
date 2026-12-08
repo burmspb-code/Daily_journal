@@ -3,18 +3,16 @@
 import logging
 
 from django.contrib import messages
-from django.contrib.auth import get_user_model, views as auth_views
+from django.contrib.auth import get_user_model
+from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import update_last_login
-from django.contrib.auth.tokens import default_token_generator
 from django.http import HttpResponseRedirect, JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import redirect
 from django.urls import reverse
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
 from django.views.generic import CreateView, FormView, TemplateView, UpdateView, View
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view, inline_serializer
-from rest_framework import exceptions, serializers, status
+from rest_framework import serializers, status
 from rest_framework.generics import CreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -181,7 +179,8 @@ class WebPasswordResetView(auth_views.PasswordResetView):
         for user in users:
             try:
                 logger.info(
-                    f"[PWD_RESET_WEB] Вызов send_password_reset_mail для user_id={user.pk}, email={user.email}, is_active={user.is_active}"
+                    "[PWD_RESET_WEB] Вызов send_password_reset_mail "
+                    f"для user_id={user.pk}, email={user.email}, is_active={user.is_active}"
                 )
                 send_password_reset_mail(self.request, user)
                 logger.info(f"[PWD_RESET_WEB] Успешно отправлено для user_id={user.pk}")
@@ -210,7 +209,7 @@ class WebPasswordResetView(auth_views.PasswordResetView):
 class UserRegisterAPIView(CreateAPIView):
     """API-представление для регистрации нового пользователя."""
 
-    permission_classes = [AllowAny]
+    permission_classes = (AllowAny,)
     serializer_class = UserRegisterSerializer
 
     def create(self, request, *_, **__):
@@ -245,7 +244,7 @@ class UserRegisterAPIView(CreateAPIView):
 class UserVerifyEmailAPIView(APIView):
     """API-представление для подтверждения email пользователя по токену."""
 
-    permission_classes = [AllowAny]
+    permission_classes = (AllowAny,)
     serializer_class = EmailVerificationSerializer
 
     def post(self, request, *_, **__):
@@ -266,7 +265,7 @@ class UserVerifyEmailAPIView(APIView):
 class UserTokenObtainPairView(SimpleJWTTokenObtainPairView):
     """Кастомное представление для получения JWT-токенов."""
 
-    permission_classes = [AllowAny]
+    permission_classes = (AllowAny,)
     serializer_class = TokenObtainPairSerializer
 
     def post(self, request, *_, **__):
@@ -278,13 +277,16 @@ class UserTokenObtainPairView(SimpleJWTTokenObtainPairView):
 
 @extend_schema(
     summary="Получение и обновление профиля текущего пользователя",
-    description="Возвращает данные текущего аутентифицированного пользователя. Поддерживает частичное обновление через PATCH.",
+    description=(
+        "Возвращает данные текущего аутентифицированного пользователя. "
+        "Поддерживает частичное обновление через PATCH."
+    ),
     tags=["Профиль"],
 )
 class UserMeAPIView(RetrieveUpdateDestroyAPIView):
     """API для работы с профилем текущего пользователя."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = (IsAuthenticated,)
     serializer_class = UserSerializer
 
     def get_object(self):
@@ -298,12 +300,19 @@ class UserMeAPIView(RetrieveUpdateDestroyAPIView):
 
 @extend_schema(
     summary="Запрос на сброс пароля",
-    description="Принимает email пользователя. Если аккаунт существует, отправляет письмо со ссылкой для сброса пароля.",
+    description=(
+        "Принимает email пользователя. Если аккаунт существует, "
+        "отправляет письмо со ссылкой для сброса пароля."
+    ),
     request=PasswordResetRequestSerializer,
     responses={
         200: inline_serializer(
             name="PasswordResetRequestResponse",
-            fields={"detail": serializers.CharField(default="Если этот адрес зарегистрирован в системе, на него отправлено письмо.")},
+            fields={
+                "detail": serializers.CharField(
+                    default="Если этот адрес зарегистрирован в системе, на него отправлено письмо."
+                )
+            },
         ),
     },
     tags=["Аутентификация"],
@@ -311,7 +320,7 @@ class UserMeAPIView(RetrieveUpdateDestroyAPIView):
 class UserPasswordResetAPIView(APIView):
     """API-представление для запроса сброса пароля."""
 
-    permission_classes = [AllowAny]
+    permission_classes = (AllowAny,)
 
     def post(self, request, *_, **__):
         serializer = PasswordResetRequestSerializer(data=request.data)
@@ -337,7 +346,7 @@ class UserPasswordResetAPIView(APIView):
 class UserPasswordResetConfirmAPIView(APIView):
     """API-представление для подтверждения сброса пароля по токену."""
 
-    permission_classes = [AllowAny]
+    permission_classes = (AllowAny,)
 
     def post(self, request, *_, **__):
         serializer = PasswordResetConfirmSerializer(data=request.data)

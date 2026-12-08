@@ -17,7 +17,7 @@ from rest_framework import serializers
 from rest_framework_simplejwt.views import TokenBlacklistView, TokenRefreshView
 
 from users.apps import UsersConfig
-from users.forms import CustomPasswordResetForm, CustomSetPasswordForm
+from users.forms import CustomSetPasswordForm
 from users.views import (
     EmailConfirmationSentView,
     EmailConfirmView,
@@ -153,7 +153,11 @@ urlpatterns = [
     path("api/v1/email-verify/", UserVerifyEmailAPIView.as_view(), name="api_email_verify"),
     path("api/v1/me/", UserMeAPIView.as_view(), name="api_user_me"),
     path("api/v1/password-reset/", UserPasswordResetAPIView.as_view(), name="api_password_reset"),
-    path("api/v1/password-reset/confirm/", UserPasswordResetConfirmAPIView.as_view(), name="api_password_reset_confirm"),
+    path(
+        "api/v1/password-reset/confirm/",
+        UserPasswordResetConfirmAPIView.as_view(),
+        name="api_password_reset_confirm",
+    ),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
     path("api/docs/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
