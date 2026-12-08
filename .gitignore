@@ -220,3 +220,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Агентские файлы и локальные данные (из _agent-kit)
+!ИНСТРУКЦИЯ.md
+data/
+/docs/private/
+/config/health-checks.json
+connection_settings.json
+!.opencode/
+!.opencode/commands/
+!.opencode/commands/o/
+!.opencode/commands/o/*.md

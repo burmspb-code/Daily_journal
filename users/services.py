@@ -176,11 +176,6 @@ def send_password_reset_mail(request: HttpRequest, user: CustomUser) -> None:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
 
-        # Формируем контекст для ссылки (учитываем глобальный алиас или users:)
-        # Если вы перенесли алиас в config/urls.py, имя будет просто 'password_reset_confirm'
-        # Если оставили внутри users, то 'users:password_reset_confirm'
-        url_name = "password_reset_confirm"
-
         protocol = "https" if request.is_secure() else "http"
         domain = request.get_host()
 
