@@ -31,17 +31,61 @@
 
 ## Проверка после открытия портов
 
+Сначала на хосте VPS (в образе `python:3.14-slim` утилиты `nc` нет):
+
 ```bash
 nc -vz -w 5 smtp.yandex.ru 465
-cd /opt/daily_journal
-docker compose -f docker-compose.prod.yml exec -T web python -c "
-import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings')
-from django.core.mail import send_mail
-print(send_mail('SMTP test', 'test', 'mib.dev@yandex.ru', ['burmspb@gmail.com'], fail_silently=False))
-"
 ```
 
-`send_mail` должен вернуть `1`. Затем повторить регистрацию и повторную отправку ссылки активации.
+Затем внутри контейнера `web` — команда `check_smtp` из репозитория:
+
+```bash
+cd /opt/daily_journal
+docker compose -f docker-compose.prod.yml exec -T web \
+  python manage.py check_smtp --to burmspb@gmail.com
+```
+
+Команда по шагам печатает настройки (без пароля), DNS, TCP, SSL/логин и результат `send_mail`.
+`send_mail` должен вернуть `1`. Флаг `--no-send` позволяет проверить соединение и авторизацию,
+не отправляя письмо. Затем повторить регистрацию и повторную отправку ссылки активации.
+
+Если образ ещё не пересобран с новой командой, скопируйте файл в работающий контейнер:
+
+```bash
+docker compose -f docker-compose.prod.yml cp \
+  users/management/commands/check_smtp.py \
+  web:/app/users/management/commands/check_smtp.py
+```
+
+Проверка без правки репозитория — через heredoc внутри контейнера:
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T web python - <<'PY'
+import os
+import smtplib
+import socket
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+import django
+
+django.setup()
+from django.conf import settings
+from django.core.mail import send_mail
+
+host, port, timeout = settings.EMAIL_HOST, settings.EMAIL_PORT, settings.EMAIL_TIMEOUT
+print(f"SMTP: {host}:{port}, SSL={settings.EMAIL_USE_SSL}, timeout={timeout}")
+print("DNS:", sorted({x[4][0] for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}))
+with socket.create_connection((host, port), timeout=timeout):
+    print("TCP: OK")
+with smtplib.SMTP_SSL(host, port, timeout=timeout) as smtp:
+    smtp.login(settings.EMAIL_HOST_USER, settings.EMAIL_HOST_PASSWORD)
+    print("LOGIN: OK")
+print("send_mail:", send_mail(
+    "SMTP test", "test", settings.DEFAULT_FROM_EMAIL,
+    ["burmspb@gmail.com"], fail_silently=False,
+))
+PY
+```
 
 ## Побочное, не связанное с почтой
 
