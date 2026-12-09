@@ -32,5 +32,3 @@ connection_settings.json
 !docs/workflow.md
 !docs/handoff.md
 !docs/decisions.md
-# Локальные артефакты Celery Beat (проектные данные)
-celerybeat-schedule*
