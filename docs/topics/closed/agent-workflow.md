@@ -26,7 +26,7 @@ closed: 2026-11-24
 ## Сделано
 
 - Создан универсальный набор `C:\My_projects\_agent-kit\`: `AGENTS.md`, `ИНСТРУКЦИЯ.md`, `КОМАНДЫ.md`, `docs/workflow.md`, `docs/INDEX.md`, `docs/decisions.md`, `docs/handoff.md`, `docs/topics/INDEX.md`, `docs/topics/_template.md`, `docs/topics/closed/INDEX.md`, `.opencode/commands/docs.md`.
-- В Daily_Journal установлены те же универсальные файлы и заполнены проектные: `docs/INDEX.md`, `docs/decisions.md`, `docs/deployment.md`, `docs/topics/INDEX.md`, `docs/topics/vps-smtp.md`.
+- В Daily_Journal установлены те же универсальные файлы и заполнены проектные: `docs/INDEX.md`, `docs/decisions.md`, `docs/deployment.md`, `docs/topics/INDEX.md`, `docs/topics/closed/vps-smtp.md`.
 - Добавлены сценарии «Смена темы», шаг проверки `git status` в «Старт» и автоматический подхват темы из `docs/handoff.md`; синонимы фразы финиша.
 - Создана шпаргалка `КОМАНДЫ.md` в шаблоне и в проекте; ссылки на неё добавлены в `ИНСТРУКЦИЯ.md` и `docs/INDEX.md`.
 - Подтверждено, что `AGENTS.md` подхватывается автоматически без правки `opencode.jsonc` (файл попал в контекст через system-update).
@@ -64,4 +64,4 @@ closed: 2026-11-24
 
 ## Связи
 
-- _пока нет_
+- Диагностика (09.12): обновлены `AGENTS.md`, `docs/workflow.md` и команды `/o/*` из `_agent-kit`; статус этой темы не менялся.
