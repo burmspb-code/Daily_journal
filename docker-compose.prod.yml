@@ -53,9 +53,9 @@ services:
       # Отладка на проде запрещена: страницы ошибок раскрывают настройки и код.
       - DEBUG=False
       # Хосты задаём здесь, чтобы деплой .env не отключал сайт.
-      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,localhost,127.0.0.1
+      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,100.75.85.13,vps-alarm.taile17a85.ts.net,localhost,127.0.0.1
       # Доверенный origin для CSRF при работе через HTTPS
-      - "CSRF_TRUSTED_ORIGINS=https://194.58.223.7,https://burm-server.com,https://78.17.46.52"
+      - "CSRF_TRUSTED_ORIGINS=https://194.58.223.7,https://burm-server.com,https://100.75.85.13,https://vps-alarm.taile17a85.ts.net,https://78.17.46.52"
     depends_on:
       redis:
         condition: service_healthy
@@ -80,7 +80,7 @@ services:
       - DB_HOST=172.17.0.1
       - DB_PORT=5432
       - DEBUG=False
-      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,localhost,127.0.0.1
+      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,100.75.85.13,vps-alarm.taile17a85.ts.net,localhost,127.0.0.1
     depends_on:
       redis:
         condition: service_healthy
@@ -105,7 +105,7 @@ services:
       - DB_HOST=172.17.0.1
       - DB_PORT=5432
       - DEBUG=False
-      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,localhost,127.0.0.1
+      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,100.75.85.13,vps-alarm.taile17a85.ts.net,localhost,127.0.0.1
     depends_on:
       redis:
         condition: service_healthy
