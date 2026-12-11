@@ -8,6 +8,13 @@
 - Compose: `docker compose -f docker-compose.prod.yml ...`; сервисы `web`, `celery`, `celery-beat`, `redis`.
 - nginx: `server_name 194.58.223.7`; сертификат Let's Encrypt только на IP, отдельного домена у приложения нет.
 
+## База данных на VPS
+
+- PostgreSQL 16 (`postgresql@16-main.service`) работает на хосте и слушает только `127.0.0.1:5432` и `172.17.0.1:5432` (шлюз Docker). `pg_hba.conf` пускает `172.17.0.0/16` и `172.18.0.0/16`; снаружи порт закрыт (UFW).
+- Контейнеры обращаются к БД через `DB_HOST=172.17.0.1` (шлюз Docker) и `DB_PORT=5432`. Оба значения **жёстко заданы в `docker-compose.prod.yml`** в секции `environment` для `web`, `celery` и `celery-beat`: `environment` имеет приоритет над `env_file`, поэтому старое значение `DB_PORT=5433` из `.env` не может сломать деплой.
+- CI при каждом деплое копирует `docker-compose.prod.yml` на VPS, так что исправление порта в репозитории автоматически попадёт на сервер.
+- Если `migrate` при старте `web` падает с `connection ... port 5432 failed`, проверять надо кластер (`pg_lsclusters`, `ss -lntp | grep 5432`), а не файл миграций.
+
 ## Почта
 
 - `EMAIL_BACKEND = django.core.mail.backends.smtp.EmailBackend`.
