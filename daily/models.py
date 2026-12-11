@@ -184,8 +184,8 @@ class NotificationAttempt(models.Model):
             уведомление. При удалении задачи все попытки доставки удаляются
             автоматически (`on_delete=models.CASCADE`).
         *   `channel`: тип канала доставки. Позволяет разделять логику и статистику
-            для Email и Telegram. В будущем легко расширить новыми каналами
-            (SMS, Push, WebSocket).
+            для Email, Telegram и RuStore Push. В будущем легко расширить
+            новыми каналами (SMS, WebSocket).
         *   `status`: текущий статус попытки. Используется для фильтрации
             в админке и построения дашбордов.
         *   `error_message`: хранит строковое представление исключения или
@@ -229,9 +229,11 @@ class NotificationAttempt(models.Model):
 
     CHANNEL_EMAIL = "email"
     CHANNEL_TELEGRAM = "telegram"
+    CHANNEL_RUSTORE = "rustore"
     CHANNEL_CHOICES = (
         (CHANNEL_EMAIL, "Email"),
         (CHANNEL_TELEGRAM, "Telegram"),
+        (CHANNEL_RUSTORE, "RuStore Push"),
     )
 
     STATUS_PENDING = "pending"

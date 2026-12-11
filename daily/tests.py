@@ -6,17 +6,18 @@
 
 import json
 from datetime import timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from daily.models import Bookmark, NotificationAttempt, Task
 from daily.serializers import TaskUpdateSerializer
 from daily.services import ReminderNotificationService, TaskService
-from daily.tasks import check_daily_reminders
-from tests.factories import BookmarkFactory, TaskFactory
+from daily.tasks import check_daily_reminders, send_rustore_notification
+from tests.factories import BookmarkFactory, RustoreDeviceFactory, TaskFactory
 
 # =============================================================================
 # СОЗДАНИЕ ЗАДАЧ И ЛИМИТЫ ТАРИФА
@@ -203,6 +204,219 @@ def test_status_update_allows_only_completed_transition(auth_client, user):
         {"task_id": task.id, "status_flag": Task.StatusChoices.COMPLETED},
     )
     assert repeated.status_code == 400
+
+
+# =============================================================================
+# КАНАЛ RUSTORE PUSH
+# =============================================================================
+
+
+def make_rustore_attempt(user):
+    """Создаёт задачу с наступившим напоминанием и ожидающую попытку RuStore."""
+    task = TaskFactory(owner=user, reminder_at=timezone.now() - timedelta(minutes=1))
+    attempt = NotificationAttempt.objects.create(
+        task=task,
+        channel=NotificationAttempt.CHANNEL_RUSTORE,
+        status=NotificationAttempt.STATUS_PENDING,
+        scheduled_for=task.reminder_at,
+    )
+    return attempt, task
+
+
+def rustore_response(status_code: int, error_status: str = ""):
+    """Возвращает мок ответа RuStore с заданным кодом и телом ошибки."""
+    response = Mock(status_code=status_code, text="Ответ RuStore")
+    response.json.return_value = (
+        {"error": {"status": error_status, "message": "Ошибка RuStore"}}
+        if error_status
+        else {}
+    )
+    return response
+
+
+@pytest.mark.django_db
+def test_rustore_channel_enqueues_attempt_for_active_device(
+    django_capture_on_commit_callbacks, user
+):
+    """При включённом флаге и активном токене создаётся попытка RuStore."""
+    user.email_notifications = False
+    user.fcm_notifications = True
+    user.save(update_fields=["email_notifications", "fcm_notifications"])
+    device = RustoreDeviceFactory(user=user)
+    task = TaskFactory(owner=user, reminder_at=timezone.now() - timedelta(minutes=1))
+
+    with patch("daily.services._dispatch") as dispatch:
+        with django_capture_on_commit_callbacks(execute=True):
+            assert ReminderNotificationService()._process_new_reminders() == 1
+
+    attempt = NotificationAttempt.objects.get(
+        task=task, channel=NotificationAttempt.CHANNEL_RUSTORE
+    )
+    assert attempt.status == NotificationAttempt.STATUS_PENDING
+    assert attempt.scheduled_for == task.reminder_at
+    items = dispatch.call_args.args[0]
+    assert len(items) == 1
+    celery_task, kwargs = items[0]
+    assert celery_task is send_rustore_notification
+    assert kwargs["tokens"] == [device.token]
+    assert kwargs["task_id"] == task.id
+
+
+@pytest.mark.django_db
+def test_rustore_channel_skipped_when_flag_disabled(
+    django_capture_on_commit_callbacks, user
+):
+    """Без флага fcm_notifications попытка RuStore не создаётся."""
+    user.email_notifications = False
+    user.save(update_fields=["email_notifications"])
+    RustoreDeviceFactory(user=user)
+    TaskFactory(owner=user, reminder_at=timezone.now() - timedelta(minutes=1))
+
+    with django_capture_on_commit_callbacks(execute=False):
+        assert ReminderNotificationService()._process_new_reminders() == 1
+
+    assert not NotificationAttempt.objects.filter(
+        channel=NotificationAttempt.CHANNEL_RUSTORE
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_rustore_channel_skipped_without_active_device(
+    django_capture_on_commit_callbacks, user
+):
+    """Неактивный токен не попадает в рассылку."""
+    user.email_notifications = False
+    user.fcm_notifications = True
+    user.save(update_fields=["email_notifications", "fcm_notifications"])
+    RustoreDeviceFactory(user=user, is_active=False)
+    TaskFactory(owner=user, reminder_at=timezone.now() - timedelta(minutes=1))
+
+    with django_capture_on_commit_callbacks(execute=False):
+        assert ReminderNotificationService()._process_new_reminders() == 1
+
+    assert not NotificationAttempt.objects.filter(
+        channel=NotificationAttempt.CHANNEL_RUSTORE
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_send_rustore_notification_marks_attempt_sent(user):
+    """Успешный ответ 200 фиксируется как доставка и формирует верный payload."""
+    device = RustoreDeviceFactory(user=user)
+    attempt, task = make_rustore_attempt(user)
+
+    with patch("daily.tasks.requests.post", return_value=rustore_response(200)) as post:
+        send_rustore_notification(
+            attempt.id,
+            [device.token],
+            "Позвонить в банк",
+            "2026-12-11 14:30",
+            False,
+            task.id,
+        )
+
+    attempt.refresh_from_db()
+    assert attempt.status == NotificationAttempt.STATUS_SENT
+    assert attempt.sent_at is not None
+    assert attempt.attempts == 1
+
+    assert post.call_count == 1
+    assert post.call_args.args[0] == (
+        "https://vkpns.rustore.ru/v1/projects/test-project/messages:send"
+    )
+    kwargs = post.call_args.kwargs
+    assert kwargs["headers"]["Authorization"] == "Bearer test-service-token"
+    assert kwargs["timeout"] == 15
+
+    message = kwargs["json"]["message"]
+    assert message["token"] == device.token
+    assert message["notification"]["title"] == "Напоминание — Daily Journal"
+    assert "Позвонить в банк" in message["notification"]["body"]
+    assert "2026-12-11 14:30" in message["notification"]["body"]
+    assert message["data"] == {
+        "task_id": str(task.id),
+        "type": "reminder",
+        "deadline": "2026-12-11 14:30",
+        "is_late": "0",
+    }
+    assert message["android"] == {"ttl": "1h"}
+
+
+@pytest.mark.django_db
+def test_send_rustore_notification_marks_late_payload(user):
+    """Пропущенное напоминание помечается в заголовке и в data."""
+    device = RustoreDeviceFactory(user=user)
+    attempt, _ = make_rustore_attempt(user)
+
+    with patch("daily.tasks.requests.post", return_value=rustore_response(200)) as post:
+        send_rustore_notification(attempt.id, [device.token], "Задача", "дедлайн", True, 7)
+
+    message = post.call_args.kwargs["json"]["message"]
+    assert message["notification"]["title"] == "Пропущенное напоминание — Daily Journal"
+    assert "⚠️ Пропущенное напоминание!" in message["notification"]["body"]
+    assert message["data"]["is_late"] == "1"
+
+
+@pytest.mark.django_db
+def test_send_rustore_notification_deactivates_expired_token(user):
+    """Ответ 404 NOT_FOUND деактивирует токен и не запускает ретрай."""
+    device = RustoreDeviceFactory(user=user)
+    attempt, _ = make_rustore_attempt(user)
+
+    with (
+        patch("daily.tasks.requests.post", return_value=rustore_response(404, "NOT_FOUND")),
+        patch.object(send_rustore_notification, "retry") as retry,
+    ):
+        send_rustore_notification(attempt.id, [device.token], "Задача", "дедлайн")
+
+    device.refresh_from_db()
+    assert device.is_active is False
+    attempt.refresh_from_db()
+    assert attempt.status == NotificationAttempt.STATUS_FAILED
+    assert "NOT_FOUND" in attempt.error_message
+    retry.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_send_rustore_notification_retries_only_unsent_tokens(user):
+    """При 429 повтор уходит только по токенам, которые не были доставлены."""
+    devices = [RustoreDeviceFactory(user=user) for _ in range(2)]
+    attempt, _ = make_rustore_attempt(user)
+    responses = [rustore_response(200), rustore_response(429, "TOO_MANY_REQUESTS")]
+
+    with (
+        patch("daily.tasks.requests.post", side_effect=responses),
+        patch.object(
+            send_rustore_notification, "retry", side_effect=RuntimeError("retry")
+        ) as retry,
+        pytest.raises(RuntimeError, match="retry"),
+    ):
+        send_rustore_notification(
+            attempt.id, [device.token for device in devices], "Задача", "дедлайн"
+        )
+
+    retry.assert_called_once()
+    assert retry.call_args.kwargs["args"][1] == [devices[1].token]
+    attempt.refresh_from_db()
+    assert attempt.status == NotificationAttempt.STATUS_FAILED
+
+
+@pytest.mark.django_db
+def test_send_rustore_notification_without_credentials_is_terminal(user):
+    """Отсутствие project_id/ss_token не приводит к сетевому запросу."""
+    device = RustoreDeviceFactory(user=user)
+    attempt, _ = make_rustore_attempt(user)
+
+    with (
+        override_settings(RUSTORE_PROJECT_ID=None),
+        patch("daily.tasks.requests.post") as post,
+    ):
+        send_rustore_notification(attempt.id, [device.token], "Задача", "дедлайн")
+
+    post.assert_not_called()
+    attempt.refresh_from_db()
+    assert attempt.status == NotificationAttempt.STATUS_FAILED
+    assert "RUSTORE_PROJECT_ID" in attempt.error_message
 
 
 @pytest.mark.django_db

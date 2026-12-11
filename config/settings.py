@@ -44,6 +44,15 @@ if not SECRET_KEY:
 # Загружаем токен для Телеграм
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 
+# Push-уведомления через собственный сервис RuStore (FCM-совместимый API).
+# project_id и сервисный (S2S) токен выдаются в консоли RuStore:
+# Инструменты → push-уведомления → Проекты. Секреты задаются только через env.
+RUSTORE_PROJECT_ID = os.getenv("RUSTORE_PROJECT_ID")
+RUSTORE_SERVICE_TOKEN = os.getenv("RUSTORE_SERVICE_TOKEN")
+# Время жизни пуша: по умолчанию RuStore хранит сообщение 4 недели, что
+# недопустимо для напоминаний — просроченный пуш может прийти через месяц.
+RUSTORE_PUSH_TTL = os.getenv("RUSTORE_PUSH_TTL", "1h")
+
 # Список хостов задаётся через .env, например:
 # ALLOWED_HOSTS=localhost,127.0.0.1,example.com
 # Пустое значение трактуется как «не задано» — подставляются локальные хосты,

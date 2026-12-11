@@ -12,7 +12,12 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from daily.models import Bookmark, NotificationAttempt, Task
-from daily.tasks import send_email_notification, send_telegram_notification
+from daily.tasks import (
+    send_email_notification,
+    send_rustore_notification,
+    send_telegram_notification,
+)
+from users.models import RustoreDevice
 
 logger = logging.getLogger(__name__)
 
@@ -332,8 +337,8 @@ class ReminderNotificationService:
     наступивших напоминаний, а также для динамического перевода невыполненных
     задач в статус просроченных на основе конфигурационной матрицы таймаутов.
 
-    Отправка уведомлений (Email, Telegram) вынесена в отдельные асинхронные
-    Celery-задачи. Сервис только ищет задачи, создаёт записи NotificationAttempt
+    Отправка уведомлений (Email, Telegram, RuStore Push) вынесена в отдельные
+    асинхронные Celery-задачи. Сервис только ищет задачи, создаёт NotificationAttempt
     и ставит задачи в очередь через .delay(). Это предотвращает блокировку
     воркера синхронными HTTP-запросами и обеспечивает повторные попытки (retry).
     """
@@ -455,6 +460,30 @@ class ReminderNotificationService:
                     tasks_to_delay=tasks_to_delay,
                 ):
                     task_changed = True
+
+            # --- RuStore Push ---
+            if task.owner.fcm_notifications:
+                tokens = list(
+                    RustoreDevice.objects.filter(
+                        user=task.owner,
+                        is_active=True,
+                    ).values_list("token", flat=True)
+                )
+                if tokens:
+                    if self._enqueue_notification(
+                        task=task,
+                        channel=NotificationAttempt.CHANNEL_RUSTORE,
+                        celery_task=send_rustore_notification,
+                        delivery_kwargs={
+                            "tokens": tokens,
+                            "task_name": task.title,
+                            "deadline": deadline_str,
+                            "is_late": is_late,
+                            "task_id": task.id,
+                        },
+                        tasks_to_delay=tasks_to_delay,
+                    ):
+                        task_changed = True
 
             # --- Перевод статуса ---
             # Статус IN_PROGRESS ставится независимо от наличия включённых

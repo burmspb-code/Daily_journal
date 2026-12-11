@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin
 
 # Импортируем именно админские формы
 from users.forms import CustomUserAdminCreationForm, CustomUserChangeForm
-from users.models import CustomUser, TariffPlans
+from users.models import CustomUser, RustoreDevice, TariffPlans
 
 
 class TariffPlansInline(admin.StackedInline):
@@ -34,6 +34,7 @@ class CustomUserAdmin(UserAdmin):
         "phone_number",
         "email_notifications",
         "telegram_notifications",
+        "fcm_notifications",
         "avatar",
         "is_staff",
         "is_superuser",
@@ -59,7 +60,7 @@ class CustomUserAdmin(UserAdmin):
         ),
         (
             "Уведомления",
-            {"fields": ("email_notifications",)},
+            {"fields": ("email_notifications", "fcm_notifications")},
         ),
         (
             "Права доступа",
@@ -118,6 +119,17 @@ class CustomUserAdmin(UserAdmin):
             return obj.tariff_plan.get_plan_name_display()
         except TariffPlans.DoesNotExist:
             return "Нет тарифа"
+
+
+@admin.register(RustoreDevice)
+class RustoreDeviceAdmin(admin.ModelAdmin):
+    """Панель администратора для зарегистрированных устройств RuStore Push."""
+
+    list_display = ("user", "masked_token", "is_active", "updated_at")
+    list_filter = ("is_active",)
+    search_fields = ("user__username", "user__email")
+    readonly_fields = ("masked_token", "created_at", "updated_at")
+    fields = ("user", "masked_token", "is_active", "created_at", "updated_at")
 
 
 @admin.register(TariffPlans)

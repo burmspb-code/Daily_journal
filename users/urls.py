@@ -21,6 +21,7 @@ from users.forms import CustomSetPasswordForm
 from users.views import (
     EmailConfirmationSentView,
     EmailConfirmView,
+    FCMTokenAPIView,
     ResendActivationView,
     UserMeAPIView,
     UserPasswordResetAPIView,
@@ -152,6 +153,7 @@ urlpatterns = [
     path("api/v1/register/", UserRegisterAPIView.as_view(), name="api_register"),
     path("api/v1/email-verify/", UserVerifyEmailAPIView.as_view(), name="api_email_verify"),
     path("api/v1/me/", UserMeAPIView.as_view(), name="api_user_me"),
+    path("api/v1/fcm-token/", FCMTokenAPIView.as_view(), name="api_fcm_token"),
     path("api/v1/password-reset/", UserPasswordResetAPIView.as_view(), name="api_password_reset"),
     path(
         "api/v1/password-reset/confirm/",
