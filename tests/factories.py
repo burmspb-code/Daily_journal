@@ -3,7 +3,7 @@
 import factory
 
 from daily.models import Bookmark, Task
-from users.models import CustomUser
+from users.models import CustomUser, RustoreDevice
 
 
 class UserFactory(factory.django.DjangoModelFactory):
@@ -16,6 +16,17 @@ class UserFactory(factory.django.DjangoModelFactory):
     username = factory.Sequence(lambda n: f"user{n}")
     email = factory.Sequence(lambda n: f"user{n}@example.com")
     password = factory.PostGenerationMethodCall("set_password", "StrongPass-123")
+
+
+class RustoreDeviceFactory(factory.django.DjangoModelFactory):
+    """Активное устройство RuStore Push с тестовым токеном."""
+
+    class Meta:
+        model = RustoreDevice
+
+    user = factory.SubFactory(UserFactory)
+    token = factory.Sequence(lambda n: f"rustore-push-token-{n}")
+    is_active = True
 
 
 class BookmarkFactory(factory.django.DjangoModelFactory):

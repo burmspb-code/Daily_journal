@@ -2,7 +2,7 @@
 
 ## Правила проекта
 
-- Тесты: `poetry run pytest -q` (на 24.11.2026 — 74 passed).
+- Тесты: `poetry run pytest -q` (на 11.12.2026 — 91 passed).
 - Линтер: `ruff check .` перед коммитом.
 - Ветка `develop` — источник истины; рабочие ветки от неё. Текущая рабочая: `feature/yandex-smtp`.
 - Отправка почты только через Django `EMAIL_BACKEND` / Яндекс SMTP (`smtp.yandex.ru:465`, SSL). Brevo, `django-anymail` и Cloud Function удалены осознанно.

@@ -8,7 +8,7 @@
 |---|---|---|
 | `/o/start` | Старт — синхронизация наработок, проверки, выбор темы и брифинг | `zai/glm-4.7-flash` |
 | `/o/finish` | Завершение темы — карточка, связи, проверки и коммит | `zai/glm-4.7-flash` |
-| `/o/topics` | Показать реестр активных и ожидающих тем | `zai/glm-4.7-flash` |
+| `/o/topics` | Показать все темы: текущую, активные, ожидающие и архивные | `zai/glm-4.7-flash` |
 | `/o/switch` | Сменить текущую тему (аргумент — название или номер) | `zai/glm-4.7-flash` |
 | `/o/close` | Закрыть текущую тему — финиш, архив и коммит | `zai/glm-4.7-flash` |
 | `/o/archive` | Показать закрытые темы — посмотреть или возобновить | `zai/glm-4.7-flash` |
@@ -16,7 +16,7 @@
 | `/o/help` | Показать список всех доступных команд `/o/*` с описаниями | `zai/glm-4.7-flash` |
 | `/o/update` | Обновить агентские файлы проекта из `_agent-kit`, сохранив локальный выбор моделей | `opencode/hy4-flash-free` |
 | `/o/model-strong` | Переключить основную модель между Hy4 flash Free и DeepSeek V4.1 Flash Free | `opencode/hy4-flash-free` |
-| `/o/model-weak` | Переключить слабую модель между GLM-4.7-Flash и GLM-4.5-Flash (z.ai) | `opencode/hy4-flash-free` |
+| `/o/model-weak` | Переключить слабую модель между GLM-4.7-Flash и DeepSeek V4.1 Flash Free (Token Harbor, нужен VPN) | `opencode/hy4-flash-free` |
 | `/o/one-model` | Одна модель — перевести оркестрацию на сильную модель или вернуть слабую | `opencode/hy4-flash-free` |
 | `/o/reset` | Сбросить агентские настройки проекта к дефолтам `_agent-kit` | `opencode/hy4-flash-free` |
 
@@ -25,7 +25,7 @@
 ## Режим моделей
 
 - Активный режим по умолчанию: обычный, со слабой моделью.
-- Основная модель: `opencode/hy4-flash-free`; слабая: `zai/glm-4.7-flash`; альтернатива: `zai/glm-4.5-flash`. Провайдер `neuralgate` удалён из конфигурации.
+- Основная модель: `opencode/hy4-flash-free`; основная слабая: `zai/glm-4.7-flash` (не меняется); альтернатива: `tokenharbor/deepseek-v4.1-flash:free` (Token Harbor, только с VPN). Провайдер `neuralgate` удалён из конфигурации.
 - При включении `/o/one-model` в `docs/handoff.md` появляется строка `Слабая модель до /o/one-model:`, а раздел меняется на режим одной модели.
 
 ## Правила работы
@@ -34,11 +34,13 @@
 - Медленные команды: сценарий в `docs/workflow.md`, читать только нужный раздел.
 - Проверки: `ruff check .` перед коммитом; `.env`, ключи и секреты не коммитить.
 - Текущая тема — `docs/handoff.md`, реестр — `docs/topics/INDEX.md`.
+- `.gitignore` проекта явно отрицает глобальные исключения из `~\.config\git\ignore`; `/o/start` и `/o/update` проверяют и восстанавливают эти строки, `/o/finish` добавляет разрешённые файлы в индекс перед коммитом.
 
 ## Синхронизация
 
-- Универсальные файлы из `_agent-kit`: `AGENTS.md`, `docs/workflow.md`, `docs/topics/_template.md`, `opencode.json`, `README.md`, `.gitignore`, `КОМАНДЫ.md`, `ИНСТРУКЦИЯ.md`, `.opencode/commands/o/*.md`.
+- Универсальные файлы из `_agent-kit`: `AGENTS.md`, `docs/workflow.md`, `docs/topics/_template.md`, `opencode.json`, `.gitignore`, `КОМАНДЫ.md`, `ИНСТРУКЦИЯ.md`, `.opencode/commands/o/*.md`.
 - Локальные настройки, которые не перезаписываются: `docs/agent-settings.md`, `docs/handoff.md`, `docs/INDEX.md`, `docs/decisions.md`, `docs/topics/INDEX.md`, карточки тем и выбор моделей.
+- `README.md` — документация пользователя: автоматически не копируется, не перезаписывается и не создаётся заново.
 - `/o/update` обновляет универсальные файлы без сброса локального состояния; `/o/reset` сбрасывает к дефолтам kit.
 
 ## Ссылки

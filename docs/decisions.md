@@ -1,5 +1,12 @@
 # Решения проекта
 
+## 2026-12-11 · Пуши через RuStore вместо Google FCM
+
+- **Решение:** использовать RuStore Push — FCM-совместимый API `https://vkpns.rustore.ru/v1/projects/{project_id}/messages:send` — через уже установленный `requests`, без зависимости `firebase-admin`. `project_id` и сервисный (S2S) токен хранятся только в env.
+- **Причина:** Google FCM недоступен из-за блокировок; RuStorePush — работающая альтернатива для android-приложений в РФ.
+- **Параметры:** TTL 1 час (`RUSTORE_PUSH_TTL`, иначе RuStore хранит сообщение до 4 недель), без deep link, `data` только строки, канал `rustore`, флаг `fcm_notifications` по умолчанию `False`.
+- **Альтернативы:** Firebase Admin SDK и Google HTTP v1 — отклонены; API топиков RuStore не используется, так как напоминания персональные.
+
 ## 2026-11-24 · Почта через Яндекс SMTP
 
 - **Решение:** единый механизм `django.core.mail.send_mail` / `EMAIL_BACKEND`, сервер `smtp.yandex.ru:465`, SSL.

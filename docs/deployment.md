@@ -16,6 +16,18 @@
 - `django-anymail` в образе не установлен, переменные Brevo кодом не используются.
 - Задеплоенный образ: `ghcr.io/burmspb-code/daily_journal:latest`, image ID `ba779bea2428`.
 
+## Push-уведомления через RuStore
+
+- Канал `rustore` использует FCM-совместимый API `vkpns.rustore.ru`; новой зависимости нет, запросы идут через `requests` (HTTPS 443).
+- В консоли RuStore: **Инструменты → push-уведомления → Проекты**; оттуда берутся `RUSTORE_PROJECT_ID` (ID проекта) и `RUSTORE_SERVICE_TOKEN` (S2S-токен, до 5 токенов на проект).
+- Переменные задаются в `/opt/daily_journal/.env` (или через CI/CD), в git не коммитятся:
+  - `RUSTORE_PROJECT_ID=...`
+  - `RUSTORE_SERVICE_TOKEN=...`
+  - `RUSTORE_PUSH_TTL=1h` — время жизни недоставленного пуша; без поля RuStore хранит сообщение до 4 недель.
+- Мобильное приложение регистрирует push-токен через `POST /users/api/v1/fcm-token/` с JWT; у пользователя должен быть включён флаг `fcm_notifications` (`PATCH /users/api/v1/me/`).
+- Smoke-проверка перед проверкой бэкенда: консоль RuStore → проект → вкладка «Тестовые уведомления» → вставить push-токен устройства и отправить тестовый пуш.
+- После деплоя: применить миграции, рестарт `web`/`celery`/`celery-beat`, дождаться напоминания и проверить в БД запись `NotificationAttempt(channel="rustore", status="sent")`. Ошибки 400/404 деактивируют соответствующий `RustoreDevice`; 429/5xx ретраятся Celery.
+
 ## Диагностика от 24.11.2026
 
 - В логах `web` и `celery`: `OSError: [Errno 101] Network is unreachable` при подключении к `smtp.yandex.ru:465`.

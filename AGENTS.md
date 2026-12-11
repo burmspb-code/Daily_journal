@@ -39,7 +39,7 @@
 | `/o/help` | Показать список всех команд `/o/*` с описаниями |
 | `/o/update` | Обновить все агентские файлы проекта из `_agent-kit` |
 | `/o/model-strong` | Переключить основную модель: Hy4 flash Free ↔ DeepSeek V4.1 Flash Free |
-| `/o/model-weak` | Переключить слабую модель: GLM-4.7-Flash ↔ GLM-4.5-Flash (z.ai) |
+| `/o/model-weak` | Переключить слабую модель: GLM-4.7-Flash ↔ DeepSeek V4.1 Flash Free (Token Harbor, нужен VPN) |
 
 Если `/o/start` вызван в середине активной темы — выполнить «`/o/switch`»: зафиксировать текущую тему коммитом и показать список, без вопроса.
 
@@ -73,5 +73,5 @@
 ## Режимы моделей
 
 - Команды `/o/model-strong`, `/o/model-weak` и `/o/one-model` универсальны и есть в каждом проекте.
-- Общий дефолт (в `_agent-kit`): основная `opencode/hy4-flash-free`, слабая `zai/glm-4.7-flash`, альтернатива `zai/glm-4.5-flash`. Провайдер `neuralgate` удалён из конфигурации.
+- Общий дефолт (в `_agent-kit`): основная `opencode/hy4-flash-free`, слабая `zai/glm-4.7-flash` (не меняется), альтернатива `tokenharbor/deepseek-v4.1-flash:free` (Token Harbor, только при включённом VPN; без него `403 region_blocked`). Провайдер `neuralgate` удалён из конфигурации.
 - Переключение моделей касается только текущего проекта: `_agent-kit` не меняется, `/o/update` сохраняет локальный выбор моделей.
