@@ -74,8 +74,15 @@ class UserSerializer(serializers.ModelSerializer):
             "phone_number",
             "avatar",
             "tg_chat_id",
+            "fcm_notifications",
         )
         read_only_fields = ("id", "email",)
+
+
+class FCMTokenSerializer(serializers.Serializer):
+    """Сериализатор регистрации и удаления push-токена RuStore."""
+
+    token = serializers.CharField(max_length=4096, trim_whitespace=True)
 
 
 class EmailVerificationSerializer(serializers.Serializer):

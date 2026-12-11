@@ -38,3 +38,10 @@ CELERY_TASK_EAGER_PROPAGATES = True
 
 # Письма в тестах складываются в память и никуда не отправляются.
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+
+# Тестовые значения для RuStore Push: реальные запросы в тестах мокются,
+# но конфигурация должна быть валидной, чтобы задача отправки не падала
+# на проверке настроек до мока HTTP-клиента.
+RUSTORE_PROJECT_ID = "test-project"
+RUSTORE_SERVICE_TOKEN = "test-service-token"  # noqa: S105 — тестовый мок, не секрет
+RUSTORE_PUSH_TTL = "1h"

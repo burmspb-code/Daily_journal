@@ -15,13 +15,14 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from rest_framework.test import APIClient
 
 from users.constants import (
     ACTIVATION_RESEND_COOLDOWN_SECONDS,
     ACTIVATION_RESEND_DAILY_LIMIT,
     ACTIVATION_RESEND_WINDOW,
 )
-from users.models import CustomUser
+from users.models import CustomUser, RustoreDevice
 from users.services import (
     EmailActivationError,
     InvalidActivationToken,
@@ -465,3 +466,101 @@ def test_profile_page_without_ajax_redirects_to_tasks(client):
 
     assert response.status_code == 302
     assert response.url == reverse("daily:task_list")
+
+
+# =============================================================================
+# PUSH-ТОКЕНЫ RUSTORE
+# =============================================================================
+
+
+def api_client_for(user):
+    """Возвращает DRF-клиент, авторизованный как переданный пользователь."""
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client
+
+
+@pytest.mark.django_db
+def test_fcm_token_post_registers_active_device():
+    """POST создаёт активное устройство для текущего пользователя."""
+    user = make_user("push-owner", "push-owner@example.com")
+
+    response = api_client_for(user).post(
+        reverse("users:api_fcm_token"), {"token": "token-abc"}, format="json"
+    )
+
+    assert response.status_code == 201
+    assert response.json()["created"] is True
+    device = RustoreDevice.objects.get(token="token-abc")
+    assert device.user == user
+    assert device.is_active is True
+
+
+@pytest.mark.django_db
+def test_fcm_token_post_reactivates_and_reassigns_existing_token():
+    """Повторная регистрация возвращает 200 и перепривязывает токен."""
+    owner = make_user("old-owner", "old-owner@example.com")
+    device = RustoreDevice.objects.create(user=owner, token="token-shared", is_active=False)
+    new_owner = make_user("new-owner", "new-owner@example.com")
+
+    response = api_client_for(new_owner).post(
+        reverse("users:api_fcm_token"), {"token": "token-shared"}, format="json"
+    )
+
+    assert response.status_code == 200
+    device.refresh_from_db()
+    assert device.user == new_owner
+    assert device.is_active is True
+
+
+@pytest.mark.django_db
+def test_fcm_token_delete_deactivates_only_own_token():
+    """DELETE деактивирует только токен текущего пользователя."""
+    user = make_user("deleter", "deleter@example.com")
+    other = make_user("keeper", "keeper@example.com")
+    own = RustoreDevice.objects.create(user=user, token="token-own")
+    foreign = RustoreDevice.objects.create(user=other, token="token-foreign")
+
+    client = api_client_for(user)
+    response = client.delete(
+        reverse("users:api_fcm_token"), {"token": foreign.token}, format="json"
+    )
+    assert response.json()["deactivated"] == 0
+    foreign.refresh_from_db()
+    assert foreign.is_active is True
+
+    response = client.delete(
+        reverse("users:api_fcm_token"), {"token": own.token}, format="json"
+    )
+    assert response.json()["deactivated"] == 1
+    own.refresh_from_db()
+    assert own.is_active is False
+
+
+@pytest.mark.django_db
+def test_fcm_token_endpoint_requires_auth_and_non_empty_token():
+    """Без JWT доступ запрещён, пустой токен не проходит валидацию."""
+    url = reverse("users:api_fcm_token")
+    assert APIClient().post(url, {"token": "token"}, format="json").status_code in (401, 403)
+
+    response = api_client_for(make_user("validator", "validator@example.com")).post(
+        url, {"token": "   "}, format="json"
+    )
+    assert response.status_code == 400
+    assert "token" in response.json()
+
+
+@pytest.mark.django_db
+def test_user_me_exposes_and_updates_fcm_notifications():
+    """Флаг push-уведомлений доступен через профиль API."""
+    user = make_user("flagger", "flagger@example.com")
+    client = api_client_for(user)
+    url = reverse("users:api_user_me")
+
+    assert client.get(url).json()["fcm_notifications"] is False
+
+    response = client.patch(url, {"fcm_notifications": True}, format="json")
+
+    assert response.status_code == 200
+    user.refresh_from_db()
+    assert user.fcm_notifications is True

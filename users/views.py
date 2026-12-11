@@ -21,9 +21,10 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
-from .models import CustomUser
+from .models import CustomUser, RustoreDevice
 from .serializers import (
     EmailVerificationSerializer,
+    FCMTokenSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
     UserRegisterSerializer,
@@ -296,6 +297,60 @@ class UserMeAPIView(RetrieveUpdateDestroyAPIView):
         if self.request.method in ["PUT", "PATCH"]:
             return UserSerializer
         return UserSerializer
+
+
+@extend_schema(
+    summary="Регистрация и удаление push-токена RuStore",
+    description=(
+        "POST сохраняет push-токен устройства текущего пользователя: новый токен "
+        "создаёт запись, повторный — обновляет владельца и флаг активности. "
+        "DELETE деактивирует указанный токен текущего пользователя."
+    ),
+    request=FCMTokenSerializer,
+    responses={
+        200: OpenApiResponse(description="Токен обновлён или деактивирован."),
+        201: OpenApiResponse(description="Токен зарегистрирован."),
+        400: OpenApiResponse(description="Ошибка валидации данных."),
+    },
+    tags=["Уведомления"],
+)
+class FCMTokenAPIView(APIView):
+    """API регистрации и деактивации push-токена RuStore для мобильного приложения."""
+
+    permission_classes = (IsAuthenticated,)
+    serializer_class = FCMTokenSerializer
+
+    def post(self, request, *_, **__):
+        """Создаёт или обновляет запись устройства для переданного push-токена."""
+        serializer = FCMTokenSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        device, created = RustoreDevice.objects.update_or_create(
+            token=serializer.validated_data["token"],
+            defaults={"user": request.user, "is_active": True},
+        )
+        logger.info(f"📱 Push-токен {device.masked_token} зарегистрирован для user_id={request.user.id}")
+
+        return Response(
+            {"detail": "Push-токен зарегистрирован.", "created": created},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def delete(self, request, *_, **__):
+        """Деактивирует токен, принадлежащий текущему пользователю."""
+        serializer = FCMTokenSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        deactivated = RustoreDevice.objects.filter(
+            token=serializer.validated_data["token"],
+            user=request.user,
+        ).update(is_active=False)
+        logger.info(f"📱 Push-токен деактивирован: user_id={request.user.id}, count={deactivated}")
+
+        return Response(
+            {"detail": "Push-токен деактивирован.", "deactivated": deactivated},
+            status=status.HTTP_200_OK,
+        )
 
 
 @extend_schema(

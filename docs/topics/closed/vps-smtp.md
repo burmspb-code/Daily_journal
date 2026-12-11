@@ -44,7 +44,7 @@ closed: 2026-12-08
 
 ## Затронутые темы
 
-- _пока нет_
+- FCM (11.12): изменены `config/settings.py` и `daily/tasks.py`.
 
 ## Связи
 
@@ -52,3 +52,4 @@ closed: 2026-12-08
 - Почта на VPS (08.12): создана команда check_smtp, обновлена docs/deployment.md.
 - Агентный workflow и темы (24.11): при создании документации менялись `docs/deployment.md` и `docs/topics/INDEX.md`; статус той темы не менялся.
 - Диагностика (08.12): обновлён `docs/deployment.md` (вход через Tailscale); статус этой темы не менялся.
+- FCM (11.12): добавлены настройки RuStore в `config/settings.py` и задача `send_rustore_notification` в `daily/tasks.py`; статус этой темы не менялся.
