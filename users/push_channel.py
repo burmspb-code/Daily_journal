@@ -230,11 +230,15 @@ def qr_payload(user: CustomUser) -> dict:
     }
 
 
-def link_payload_url(payload: dict) -> str:
-    """Кодирует конверт в ссылку подключения для второго способа."""
+def _encoded_payload(payload: dict) -> str:
+    """Возвращает конверт, закодированный в URL-safe base64."""
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    encoded = urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
-    return f"{_absolute_url(LINK_URL_NAME)}?d={encoded}"
+    return urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def link_payload_url(payload: dict) -> str:
+    """Возвращает абсолютную ссылку подключения для отправки на телефон."""
+    return f"{_absolute_url(LINK_URL_NAME)}?d={_encoded_payload(payload)}"
 
 
 def decode_link_payload(encoded: str) -> dict:
@@ -262,22 +266,29 @@ def decode_link_payload(encoded: str) -> dict:
 
 
 def connection_methods(user: CustomUser) -> list[dict]:
-    """Возвращает доступные способы подключения с готовыми артефактами."""
+    """Возвращает способы подключения с адресами для веб-интерфейса.
+
+    Адреса относительные: браузер отправляет сессионную куку на тот же хост,
+    на котором открыт профиль. Абсолютный адрес нужен только внутри конверта
+    для приложения и в ссылке для отправки на телефон.
+    """
     payload = qr_payload(user)
     return [
         {
             "id": "qr",
             "kind": "qr",
             "title": "Подключиться по QR-коду",
-            "hint": "Отсканируйте QR-код в приложении MobileGateway.",
-            "artifact_url": _absolute_url(QR_URL_NAME),
+            "link_label": "Открыть QR-код",
+            "hint": "QR-код откроется в новом окне — отсканируйте его в MobileGateway.",
+            "artifact_url": reverse(QR_URL_NAME),
         },
         {
             "id": "link",
             "kind": "link",
             "title": "Подключиться по ссылке",
-            "hint": "Откройте ссылку на телефоне в приложении MobileGateway.",
-            "artifact_url": link_payload_url(payload),
+            "link_label": "Открыть ссылку",
+            "hint": "Страница со ссылкой откроется в новом окне.",
+            "artifact_url": f"{reverse(LINK_URL_NAME)}?d={_encoded_payload(payload)}",
         },
     ]
 

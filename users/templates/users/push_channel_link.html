@@ -25,7 +25,16 @@
             выставится автоматически.
         </p>
         <img src="{{ qr_image_uri }}" alt="QR-код подключения к push-каналу">
-        <p>
+        <p>Ссылка для отправки на телефон:</p>
+        <div class="d-flex gap-2">
+            <input id="share-link" class="form-control form-control-sm" readonly
+                   value="{{ share_url }}">
+            <button type="button" class="btn btn-sm btn-outline-light"
+                    onclick="navigator.clipboard.writeText(document.getElementById('share-link').value)">
+                Копировать
+            </button>
+        </div>
+        <p class="mt-3">
             Браузер ждёт подтверждение {{ wait_seconds }} секунд. Сам код остаётся
             действительным до отключения канала — время ожидания относится только
             к интерфейсу.
