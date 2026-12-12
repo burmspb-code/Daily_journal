@@ -35,6 +35,7 @@ from .push_channel import (
     decode_link_payload,
     disable_channel,
     generate_channel,
+    link_payload_url,
     qr_payload,
     qr_png,
     start_connection,
@@ -238,6 +239,7 @@ class PushChannelLinkView(View):
                 "qr_image_uri": image_uri,
                 "sender": payload["payload"]["sender"],
                 "wait_seconds": WAIT_SECONDS,
+                "share_url": link_payload_url(payload),
             },
         )
 

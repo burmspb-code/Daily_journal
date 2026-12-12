@@ -677,6 +677,10 @@ def test_connect_endpoint_returns_pending_and_two_methods():
     assert "Подключиться по ссылке" in data["html"]
     assert "/users/push-channel/qr/" in data["html"]
     assert "/users/push-channel/link/?d=" in data["html"]
+    assert "Открыть QR-код" in data["html"]
+    assert "Открыть ссылку" in data["html"]
+    assert 'target="_blank"' in data["html"]
+    assert "burm-server.com" not in data["html"]
     user.refresh_from_db()
     assert user.push_topic is not None
     assert user.push_activation_code is not None
