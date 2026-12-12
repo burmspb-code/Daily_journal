@@ -1,5 +1,6 @@
 """Представления для регистрации, проверки подлинности и управления профилем пользователя."""
 
+import base64
 import logging
 from typing import ClassVar
 
@@ -9,7 +10,8 @@ from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import update_last_login
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.views.generic import CreateView, FormView, TemplateView, UpdateView, View
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view, inline_serializer
@@ -24,7 +26,19 @@ from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTToken
 from .exceptions import InvalidActivationCode
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
 from .models import CustomUser
-from .push_channel import apply_notifications_change, confirm_channel, generate_channel, qr_payload, qr_png
+from .push_channel import (
+    STATUS_OFF,
+    WAIT_SECONDS,
+    channel_status,
+    confirm_channel,
+    connection_methods,
+    decode_link_payload,
+    disable_channel,
+    generate_channel,
+    qr_payload,
+    qr_png,
+    start_connection,
+)
 from .serializers import (
     EmailVerificationSerializer,
     PasswordResetConfirmSerializer,
@@ -46,6 +60,25 @@ from .throttles import PushChannelConfirmThrottle
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
+
+
+def push_connection_context(user) -> dict:
+    """Формирует контекст блока подключения для шаблона профиля."""
+    status = channel_status(user)
+    return {
+        "push_status": status,
+        "push_methods": connection_methods(user) if status != STATUS_OFF else [],
+        "push_wait_seconds": WAIT_SECONDS,
+    }
+
+
+def render_push_connection(request, user) -> str:
+    """Возвращает HTML блока подключения для AJAX-ответов профиля."""
+    return render_to_string(
+        "users/partials/push_connection.html",
+        push_connection_context(user),
+        request=request,
+    )
 
 
 # ========================= Представления для веб-интерфейса ===============================================
@@ -146,10 +179,11 @@ class UserProfileUpdateView(LoginRequiredMixin, UpdateView):
     def get_object(self, queryset=None):
         return self.request.user
 
-    def get_form_kwargs(self):
-        """Запоминает исходное состояние галочки до мутации экземпляра формой."""
-        self.was_fcm_enabled = self.object.fcm_notifications
-        return super().get_form_kwargs()
+    def get_context_data(self, **kwargs):
+        """Добавляет состояние push-канала и способы подключения в форму."""
+        context = super().get_context_data(**kwargs)
+        context.update(push_connection_context(self.request.user))
+        return context
 
     def get(self, request, *args, **kwargs):
         if request.headers.get("x-requested-with") != "XMLHttpRequest":
@@ -157,9 +191,7 @@ class UserProfileUpdateView(LoginRequiredMixin, UpdateView):
         return super().get(request, *args, **kwargs)
 
     def form_valid(self, form):
-        was_enabled = self.was_fcm_enabled
         self.object = form.save()
-        apply_notifications_change(self.object, was_enabled)
         if self.request.headers.get("x-requested-with") == "XMLHttpRequest":
             return JsonResponse({"success": True})
         messages.success(self.request, "Профиль успешно обновлен.")
@@ -179,14 +211,35 @@ class PushChannelQRView(LoginRequiredMixin, View):
 
     def get(self, request, *_, **__):
         """Генерирует канал при первом запросе и возвращает QR без кэширования."""
-        if not request.user.fcm_notifications:
-            raise Http404("Push-канал не включён")
         generate_channel(request.user)
         response = HttpResponse(
             qr_png(qr_payload(request.user)).getvalue(), content_type="image/png"
         )
         response["Cache-Control"] = "no-store"
         return response
+
+
+class PushChannelLinkView(View):
+    """Показывает QR из ссылки подключения, открытой на телефоне."""
+
+    def get(self, request, *_, **__):
+        """Декодирует конверт из параметра `d` и рисует страницу с QR."""
+        try:
+            payload = decode_link_payload(request.GET.get("d", ""))
+        except ValueError as e:
+            raise Http404(str(e)) from e
+
+        png = qr_png(payload).getvalue()
+        image_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+        return render(
+            request,
+            "users/push_channel_link.html",
+            {
+                "qr_image_uri": image_uri,
+                "sender": payload["payload"]["sender"],
+                "wait_seconds": WAIT_SECONDS,
+            },
+        )
 
 
 class WebPasswordResetView(auth_views.PasswordResetView):
@@ -369,6 +422,100 @@ class PushChannelConfirmAPIView(APIView):
                 "detail": "Канал подтверждён.",
                 "push_topic": push_topic,
                 "sender": sender,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    summary="Начать подключение push-канала",
+    description=(
+        "Готовит секретный канал и возвращает доступные способы подключения: "
+        "QR-код и ссылку. Окно ожидания в интерфейсе — 60 секунд."
+    ),
+    request=None,
+    responses={
+        200: inline_serializer(
+            name="PushChannelConnectResponse",
+            fields={
+                "status": serializers.CharField(),
+                "html": serializers.CharField(),
+            },
+        )
+    },
+    tags=["Уведомления"],
+)
+class PushChannelConnectAPIView(APIView):
+    """API подготовки канала и получения способов подключения."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request, *_, **__):
+        """Создаёт или переиспользует канал и возвращает артефакты способов."""
+        start_connection(request.user)
+        return Response(
+            {
+                "status": channel_status(request.user),
+                "html": render_push_connection(request, request.user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    summary="Состояние push-канала",
+    description="Возвращает off, pending или connected для текущего пользователя.",
+    responses={
+        200: inline_serializer(
+            name="PushChannelStatusResponse",
+            fields={"status": serializers.CharField(), "html": serializers.CharField()},
+        )
+    },
+    tags=["Уведомления"],
+)
+class PushChannelStatusAPIView(APIView):
+    """API опроса состояния подключения из веб-профиля."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request, *_, **__):
+        """Возвращает текущее состояние канала и свежий HTML блока."""
+        return Response(
+            {
+                "status": channel_status(request.user),
+                "html": render_push_connection(request, request.user),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@extend_schema(
+    summary="Отключить push-канал",
+    description=(
+        "Снимает флаг подключения, инвалидирует код и отправляет data-only "
+        "channel_disabled в старый топик."
+    ),
+    request=None,
+    responses={
+        200: inline_serializer(
+            name="PushChannelDisconnectResponse",
+            fields={"status": serializers.CharField(), "html": serializers.CharField()},
+        )
+    },
+    tags=["Уведомления"],
+)
+class PushChannelDisconnectAPIView(APIView):
+    """API явного отключения push-канала пользователем."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request, *_, **__):
+        """Отключает канал и возвращает новое состояние."""
+        disable_channel(request.user)
+        return Response(
+            {
+                "status": channel_status(request.user),
+                "html": render_push_connection(request, request.user),
             },
             status=status.HTTP_200_OK,
         )

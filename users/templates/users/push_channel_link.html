@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Подключение push-уведомлений</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center;
+               justify-content: center; background: #12151c; color: #f8f9fa;
+               font-family: system-ui, -apple-system, sans-serif; }
+        .card { max-width: 420px; padding: 28px; text-align: center;
+                background: #1d2230; border-radius: 16px; }
+        h1 { font-size: 1.2rem; margin-top: 0; }
+        p { font-size: 0.9rem; color: #adb5bd; line-height: 1.5; }
+        img { display: block; margin: 20px auto; padding: 12px;
+              background: #fff; border-radius: 8px; max-width: 240px; width: 100%; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>Подключение к {{ sender }}</h1>
+        <p>
+            Отсканируйте QR-код в приложении MobileGateway или откройте эту ссылку
+            в приложении на телефоне. После подтверждения галочка в профиле
+            выставится автоматически.
+        </p>
+        <img src="{{ qr_image_uri }}" alt="QR-код подключения к push-каналу">
+        <p>
+            Браузер ждёт подтверждение {{ wait_seconds }} секунд. Сам код остаётся
+            действительным до отключения канала — время ожидания относится только
+            к интерфейсу.
+        </p>
+    </div>
+</body>
+</html>

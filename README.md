@@ -11,14 +11,14 @@
 *   **Горячие клавиши**: Мгновенное создание новой задачи по нажатию клавиши `+` на любой раскладке клавиатуры.
 *   **Гибридный API**: Наличие традиционного рендеринга страниц через Django Templates и готовых эндпоинтов REST API V1 под защитой JWT для интеграции с мобильными приложениями.
 *   **Планировщик задач**: Интеграция с Celery и Celery Beat для автоматического расчета статусов или отправки уведомлений.
-*   **Настройки уведомлений**: Пользователи могут управлять рассылкой уведомлений по email и Telegram через профиль. Чек-бокс Telegram активируется только при наличии привязанного ID чата.
+*   **Настройки уведомлений**: Пользователи управляют рассылкой по email и Telegram через профиль; push-уведомления подключаются кнопками по QR-коду или ссылке через приложение MobileGateway (RuStore Push). Чек-бокс Telegram активируется только при наличии привязанного ID чата.
 *   **Современное управление зависимостями**: Проект полностью упакован с помощью Poetry.
 
 ---
 
 ## 🛠 Технологический стек
 
-*   **Backend**: Django, Django REST Framework (DRF), SimpleJWT, Celery, Celery Beat.
+*   **Backend**: Django, Django REST Framework (DRF), SimpleJWT, Celery, Celery Beat, RuStore Push (FCM-совместимый API), `qrcode`.
 *   **Frontend**: HTML5, CSS3, Bootstrap 5 (Dark Theme), Vanilla JavaScript (ES6 Modules).
 *   **Пакетный менеджер**: Poetry.
 *   **Database**: SQLite (для разработки) / PostgreSQL.
@@ -47,7 +47,7 @@ poetry shell
 ```bash
 cp .env.sample .env
 ```
-Заполните в `.env` секретный ключ Django, настройки базы данных и параметры подключения к брокеру для Celery (например, Redis).
+Заполните в `.env` секретный ключ Django, настройки базы данных и параметры подключения к брокеру для Celery (например, Redis). Для push-уведомлений задайте `RUSTORE_PROJECT_ID`, `RUSTORE_SERVICE_TOKEN` и `PUSH_CHANNEL_BASE_URL` (HTTPS-хост из whitelist MobileGateway).
 
 ### 3. Миграции и создание администратора
 ```bash
@@ -71,7 +71,7 @@ poetry run celery -A config worker --loglevel=info
 poetry run celery -A config beat --loglevel=info
 ```
 
-Приложение будет доступно по адресу: `http://127.0.0`
+Приложение будет доступно по адресу: `http://127.0.0.1:8000`
 
 ---
 
@@ -89,12 +89,18 @@ poetry run celery -A config beat --loglevel=info
 ### Настройки уведомлений:
 *   `email_notifications` — флаг получения уведомлений по email (по умолчанию включен)
 *   `telegram_notifications` — флаг получения уведомлений в Telegram (по умолчанию выключен)
+*   `fcm_notifications` — флаг push-уведомлений через MobileGateway. В веб-профиле он **read-only**: его выставляет сервер после подтверждения от приложения
+*   `push_topic` — секретное имя топика RuStore (`dj_<hash>`), известное только серверу и приложению
+*   `push_activation_code` — код активации (`djact_...`), многоразовый до отключения канала
+*   `push_confirmed_at` — время подтверждения подключения приложением
 
 **Особенности:**
 *   Уведомления по email доступны всем пользователям, так как email обязателен при регистрации
-*   Уведомления в Telegram доступны только пользователям с привязанным `tg_chat_id`
-*   В форме редактирования профиля чек-бокс Telegram автоматически отключается, если у пользователя нет ID чата
-*   Администратор может управлять настройками уведомлений через админ-панель Django
+*   Уведомления в Telegram доступны только пользователям с привязанным `tg_chat_id`; чек-бокс отключается, если ID чата нет
+*   Push-уведомления подключаются в профиле кнопками **«Подключиться по QR-коду»** или **«Подключиться по ссылке»**. QR/ссылка появляются сразу; браузер опрашивает статус каждые 2,5 с до 60 с и сам ставит галочку после подтверждения. По истечении 60 с артефакт перепоказывается без ротации — код остаётся действительным
+*   Для отключения есть кнопка **«Отключить»**: код очищается, приложение получает `channel_disabled`, а следующее подключение создаёт новый канал. «Отмена» в модалке только закрывает её
+*   Полный контракт для разработчиков MobileGateway — `docs/mobilegateway.md`; серверная схема — `docs/fcm-plan.md`
+*   Администратор видит хвост секретного топика и время подтверждения в админ-панели Django
 
 ### Тарифные планы и лимиты
 
@@ -118,7 +124,7 @@ poetry run celery -A config beat --loglevel=info
 
 **Поля модели:**
 *   `task` — связанная задача (ForeignKey)
-*   `channel` — канал отправки (`email` или `telegram`)
+*   `channel` — канал отправки (`email`, `telegram` или `rustore`)
 *   `status` — статус попытки (`pending`, `sent`, `failed`)
 *   `error_message` — текст ошибки при неудачной отправке
 *   `attempts` — количество попыток отправки
@@ -205,7 +211,11 @@ Daily_Journal/
 ├── config/                  # Основная конфигурационная папка Django проекта (settings.py, urls.py)
 ├── daily/                   # Django-приложение для управления задачами и закладками
 ├── users/                   # Django-приложение для кастомной авторизации и профилей пользователей
-├── static/                  # Статические файлы фронтенда (CSS, JS модули)
+│   ├── push_channel.py      # Канал MobileGateway: код, QR, ссылка, статус подключения
+│   ├── throttles.py         # Лимит confirm-эндпоинта (10 запросов/час на IP)
+│   └── templates/users/partials/push_connection.html  # Блок подключения в профиле
+├── static/daily/js/profile.js  # Профиль: кнопки подключения и опрос статуса
+├── docs/                    # Карта проекта, план FCM, контракт MobileGateway, деплой
 ├── .env                     # Локальные переменные окружения (скрыты из git)
 ├── .env.sample              # Шаблон для конфигурации переменных окружения
 ├── pyproject.toml           # Конфигурация проекта и зависимостей Poetry
@@ -230,16 +240,24 @@ Daily_Journal/
 | `/daily/task/delete/` | `TaskDeleteView` | Групповое/одиночное удаление задач | `task_delete` |
 | `/daily/bookmark/add/` | `BookmarkCreateView` | Создание новой закладки через веб | `bookmark_create` |
 | `/daily/bookmark/update/` | `BookmarkUpdateWebResponseView` | Редактирование закладки через веб | `bookmark_update` |
+| `/users/profile/` | `UserProfileUpdateView` | Профиль в модальном окне (AJAX-форма, кнопки подключения) | `profile` |
+| `/users/push-channel/qr/` | `PushChannelQRView` | PNG с QR-кодом подключения (только владельцу) | `push_channel_qr` |
+| `/users/push-channel/link/` | `PushChannelLinkView` | Страница с QR из ссылки подключения (`?d=...`) | `push_channel_link` |
 
 ### 📱 REST API V1 (JSON)
 
-Эндпоинты защищены авторизацией `Bearer <JWT_TOKEN>` в заголовке `Authorization`:
+Эндпоинты защищены авторизацией `Bearer <JWT_TOKEN>` в заголовке `Authorization`; исключение — `push-channel/confirm/`, где секретом служит код активации:
 
 | Метод | URL | View-класс | Описание | Название (`name`) |
 | :--- | :--- | :--- | :--- | :--- |
 | **GET** | `/daily/api/v1/tasks/` | `TaskListAPIView` | Получить список всех задач | `task_list_api` |
 | **GET / POST** | `/daily/api/v1/bookmarks/` | `BookmarkListCreateAPIView` | Просмотр (GET) и создание (POST) закладок | `bookmark_list_create_api` |
 | **GET / PUT / PATCH / DELETE** | `/daily/api/v1/bookmarks/<int:pk>/` | `BookmarkUpdateExternalApiView` | Просмотр, обновление и удаление конкретной закладки | `bookmark_api` |
+| **GET / PATCH** | `/users/api/v1/me/` | `UserMeAPIView` | Профиль текущего пользователя | `api_user_me` |
+| **POST** | `/users/api/v1/push-channel/confirm/` | `PushChannelConfirmAPIView` | Подтверждение канала MobileGateway по коду (без JWT, лимит 10/час на IP) | `api_push_channel_confirm` |
+| **POST** | `/users/api/v1/push-channel/connect/` | `PushChannelConnectAPIView` | Подготовка канала и получение способов подключения | `api_push_channel_connect` |
+| **GET** | `/users/api/v1/push-channel/status/` | `PushChannelStatusAPIView` | Состояние подключения (`off`/`pending`/`connected`) | `api_push_channel_status` |
+| **POST** | `/users/api/v1/push-channel/disconnect/` | `PushChannelDisconnectAPIView` | Отключение канала и отправка `channel_disabled` | `api_push_channel_disconnect` |
 
 ---
 

@@ -2,13 +2,17 @@
 
 Daily Journal не хранит push-токены устройств: он выдаёт пользователю секретный
 топик RuStore и код активации, а мобильное приложение подписывается на топик
-само после сканирования QR. Модуль инкапсулирует генерацию/ротацию канала,
-подтверждение кода, служебные сообщения и генерацию QR-конверта.
+само после сканирования QR или перехода по ссылке. Модуль инкапсулирует
+генерацию/ротацию канала, подтверждение кода, служебные сообщения, генерацию
+QR-конверта и список доступных способов подключения.
 """
 
+import binascii
 import json
 import logging
 import secrets
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urljoin
 
@@ -24,7 +28,7 @@ from .models import CustomUser
 logger = logging.getLogger(__name__)
 
 # Стабильное имя отправителя: оно служит ключом канала в MobileGateway.
-# Менять его нельзя без миграции и повторного сканирования QR.
+# Менять его нельзя без миграции и повторного подключения.
 SENDER_NAME = "Daily Journal"
 TOPIC_PREFIX = "dj_"
 CODE_PREFIX = "djact_"
@@ -32,6 +36,18 @@ QR_VERSION = 1
 QR_ACTION = "push_channel_confirm"
 CONTROL_TYPE_DISABLED = "channel_disabled"
 CONFIRM_URL_NAME = "users:api_push_channel_confirm"
+QR_URL_NAME = "users:push_channel_qr"
+LINK_URL_NAME = "users:push_channel_link"
+STATUS_URL_NAME = "users:api_push_channel_status"
+
+STATUS_OFF = "off"
+STATUS_PENDING = "pending"
+STATUS_CONNECTED = "connected"
+
+# Окно ожидания относится только к интерфейсу: код остаётся многоразовым
+# до ротации и не истекает через 60 секунд.
+WAIT_SECONDS = 60
+POLL_INTERVAL_MS = 2500
 
 # Хвост секрета в логах: полные значения никогда не попадают в логи.
 LOG_TAIL_LENGTH = 6
@@ -63,6 +79,22 @@ def _new_code() -> str:
     return f"{CODE_PREFIX}{secrets.token_urlsafe(24)}"
 
 
+def _absolute_url(url_name: str) -> str:
+    """Возвращает абсолютный HTTPS-адрес маршрута на базовом хосте."""
+    base_url = (getattr(settings, "PUSH_CHANNEL_BASE_URL", "") or "").rstrip("/")
+    if not base_url:
+        raise RuntimeError("PUSH_CHANNEL_BASE_URL не задан в конфигурации Django")
+    url = urljoin(f"{base_url}/", reverse(url_name).lstrip("/"))
+    if not url.startswith("https://"):
+        raise RuntimeError(f"адрес {url_name} должен использовать HTTPS")
+    return url
+
+
+def _confirm_endpoint() -> str:
+    """Возвращает абсолютный HTTPS-адрес confirm-эндпоинта из конверта QR."""
+    return _absolute_url(CONFIRM_URL_NAME)
+
+
 def generate_channel(user: CustomUser) -> None:
     """Создаёт канал пользователя, если его ещё нет; идемпотентен."""
     if user.push_topic:
@@ -77,28 +109,52 @@ def generate_channel(user: CustomUser) -> None:
     )
 
 
+def channel_status(user: CustomUser) -> str:
+    """Возвращает состояние подключения: off, pending или connected."""
+    if user.fcm_notifications and user.push_topic and user.push_confirmed_at:
+        return STATUS_CONNECTED
+    if user.push_topic and user.push_activation_code and not user.push_confirmed_at:
+        return STATUS_PENDING
+    return STATUS_OFF
+
+
+def start_connection(user: CustomUser) -> str:
+    """Готовит канал для подключения и возвращает его состояние.
+
+    Уже подтверждённый канал не ротируется: один код можно сканировать на
+    нескольких устройствах. После отключения код очищается, поэтому старый
+    QR заменяется новым.
+    """
+    status = channel_status(user)
+    if status == STATUS_OFF and user.push_topic:
+        rotate_channel(user)
+    elif not user.push_topic:
+        generate_channel(user)
+    logger.info("📱 Подключение к push-каналу: status=%s", channel_status(user))
+    return channel_status(user)
+
+
 def confirm_channel(code: str) -> tuple[str, str]:
     """Подтверждает код и возвращает топик с именем отправителя.
 
     Код многоразовый до ротации: повторное подтверждение просто возвращает
-    тот же топик и обновляет время первого подтверждения. Невалидный код,
-    а также код отключённого канала, приводит к ``InvalidActivationCode``.
+    тот же топик. Подтверждение приходит от MobileGateway и означает, что
+    галочка выставляется приложением, а не пользователем вручную.
     """
     try:
         user = CustomUser.objects.get(push_activation_code=code)
     except CustomUser.DoesNotExist as exc:
         raise InvalidActivationCode("Неверный код активации.") from exc
 
-    if not user.push_topic:
+    if not user.push_topic or not user.push_activation_code:
         raise InvalidActivationCode("Канал активации не найден.")
-    if not user.fcm_notifications:
-        raise InvalidActivationCode("Канал отключён пользователем.")
 
     if user.push_confirmed_at is None:
         user.push_confirmed_at = timezone.now()
-        user.save(update_fields=["push_confirmed_at"])
+        user.fcm_notifications = True
+        user.save(update_fields=["push_confirmed_at", "fcm_notifications"])
     logger.info(
-        "📱 Push-канал подтверждён: topic=%s", mask_secret(user.push_topic)
+        "📱 Push-канал подтверждён приложением: topic=%s", mask_secret(user.push_topic)
     )
     return user.push_topic, SENDER_NAME
 
@@ -108,7 +164,10 @@ def rotate_channel(user: CustomUser) -> None:
     user.push_topic = _new_topic()
     user.push_activation_code = _new_code()
     user.push_confirmed_at = None
-    user.save(update_fields=["push_topic", "push_activation_code", "push_confirmed_at"])
+    user.fcm_notifications = False
+    user.save(
+        update_fields=["push_topic", "push_activation_code", "push_confirmed_at", "fcm_notifications"]
+    )
     logger.info(
         "🔄 Push-канал ротирован: topic=%s, code=%s",
         mask_secret(user.push_topic),
@@ -117,16 +176,18 @@ def rotate_channel(user: CustomUser) -> None:
 
 
 def disable_channel(user: CustomUser) -> None:
-    """Выключает канал и ставит в очередь data-only ``channel_disabled``."""
+    """Отключает канал, инвалидирует код и ставит channel_disabled в очередь."""
     user.fcm_notifications = False
-    user.save(update_fields=["fcm_notifications"])
+    user.push_activation_code = None
+    user.push_confirmed_at = None
+    user.save(update_fields=["fcm_notifications", "push_activation_code", "push_confirmed_at"])
 
     if not user.push_topic:
         return
 
     # Топик передаётся явно: до выполнения on_commit пользователь успеет
-    # включить галочку и ротировать канал, поэтому читать его из БД в задаче
-    # нельзя — служебное сообщение ушло бы в новый, ещё не отключённый канал.
+    # нажать «Подключиться» и ротировать канал, поэтому читать его из БД в
+    # задаче нельзя — сообщение ушло бы в новый канал.
     topic = user.push_topic
     from daily.tasks import send_push_channel_control
 
@@ -137,31 +198,15 @@ def disable_channel(user: CustomUser) -> None:
 
 
 def apply_notifications_change(user: CustomUser, was_enabled: bool) -> None:
-    """Синхронизирует канал после изменения галочки ``fcm_notifications``.
+    """Синхронизирует канал после изменения галочки через API ``/me/``.
 
-    Вызывается и веб-формой профиля, и API ``/me/``, чтобы не допустить двух
-    расходящихся путей включения и отключения канала.
+    Веб-форма больше не редактирует флаг: галочку выставляет MobileGateway
+    через confirm, поэтому этот путь остаётся только для мобильного API.
     """
     if not was_enabled and user.fcm_notifications:
-        if user.push_topic:
-            rotate_channel(user)
-        else:
-            generate_channel(user)
+        start_connection(user)
     elif was_enabled and not user.fcm_notifications:
         disable_channel(user)
-
-
-def _confirm_endpoint() -> str:
-    """Возвращает абсолютный HTTPS-адрес confirm-эндпоинта из конверта QR."""
-    base_url = (getattr(settings, "PUSH_CHANNEL_BASE_URL", "") or "").rstrip("/")
-    if not base_url:
-        raise RuntimeError("PUSH_CHANNEL_BASE_URL не задан в конфигурации Django")
-    endpoint = urljoin(
-        f"{base_url}/", reverse(CONFIRM_URL_NAME).lstrip("/")
-    )
-    if not endpoint.startswith("https://"):
-        raise RuntimeError("confirm-эндпоинт в QR должен использовать HTTPS")
-    return endpoint
 
 
 def qr_payload(user: CustomUser) -> dict:
@@ -175,10 +220,66 @@ def qr_payload(user: CustomUser) -> dict:
         "endpoint": _confirm_endpoint(),
         "payload": {
             "code": user.push_activation_code,
+            # Код многоразовый до ротации; 60 секунд — только окно ожидания UI.
             "expires_at": None,
             "sender": SENDER_NAME,
+            "wait_endpoint": _absolute_url(STATUS_URL_NAME),
+            "wait_until": (timezone.now() + timedelta(seconds=WAIT_SECONDS)).isoformat(),
+            "poll_interval_ms": POLL_INTERVAL_MS,
         },
     }
+
+
+def link_payload_url(payload: dict) -> str:
+    """Кодирует конверт в ссылку подключения для второго способа."""
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    encoded = urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
+    return f"{_absolute_url(LINK_URL_NAME)}?d={encoded}"
+
+
+def decode_link_payload(encoded: str) -> dict:
+    """Декодирует и проверяет конверт из ссылки подключения."""
+    try:
+        raw = urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error) as exc:
+        raise ValueError("Некорректная ссылка подключения") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError("Некорректная ссылка подключения")
+    if payload.get("v") != QR_VERSION:
+        raise ValueError("Неизвестная версия формата ссылки")
+    if payload.get("action") != QR_ACTION:
+        raise ValueError("Неизвестное действие ссылки")
+
+    inner = payload.get("payload")
+    if not isinstance(inner, dict) or not inner.get("code") or inner.get("sender") != SENDER_NAME:
+        raise ValueError("Некорректные параметры подключения")
+    endpoint = payload.get("endpoint")
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        raise ValueError("Недоверенный адрес подтверждения")
+    return payload
+
+
+def connection_methods(user: CustomUser) -> list[dict]:
+    """Возвращает доступные способы подключения с готовыми артефактами."""
+    payload = qr_payload(user)
+    return [
+        {
+            "id": "qr",
+            "kind": "qr",
+            "title": "Подключиться по QR-коду",
+            "hint": "Отсканируйте QR-код в приложении MobileGateway.",
+            "artifact_url": _absolute_url(QR_URL_NAME),
+        },
+        {
+            "id": "link",
+            "kind": "link",
+            "title": "Подключиться по ссылке",
+            "hint": "Откройте ссылку на телефоне в приложении MobileGateway.",
+            "artifact_url": link_payload_url(payload),
+        },
+    ]
 
 
 def qr_png(payload: dict) -> BytesIO:

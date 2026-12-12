@@ -40,13 +40,4 @@
 </div>
 {% endif %}
 
-{% if request.user.fcm_notifications %}
-<div class="mt-4 text-center border-top pt-3">
-    <p class="form-text text-white-50 small mb-2">
-        Отсканируйте QR-код в приложении MobileGateway, чтобы подключить пуш-уведомления.
-        Повторное включение галочки создаёт новый код — старый QR перестаёт работать.
-    </p>
-    <img src="{% url 'users:push_channel_qr' %}" alt="QR-код активации push-канала"
-         class="img-fluid bg-white p-2 rounded" style="max-width: 230px;">
-</div>
-{% endif %}
+{% include "users/partials/push_connection.html" %}
