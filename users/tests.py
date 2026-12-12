@@ -663,8 +663,8 @@ def test_qr_view_requires_login_and_works_before_connection(client):
 
 
 @pytest.mark.django_db
-def test_connect_endpoint_returns_pending_and_two_methods():
-    """Кнопка подключения создаёт канал и возвращает оба способа в HTML."""
+def test_connect_endpoint_returns_pending_and_modal_artifacts():
+    """Кнопка «Подключить» создаёт канал и возвращает QR и ссылку для окна."""
     user = make_user("connect-api", "connect-api@example.com")
     client = api_client_for(user)
 
@@ -673,14 +673,12 @@ def test_connect_endpoint_returns_pending_and_two_methods():
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "pending"
-    assert "Подключиться по QR-коду" in data["html"]
-    assert "Подключиться по ссылке" in data["html"]
-    assert "/users/push-channel/qr/" in data["html"]
-    assert "/users/push-channel/link/?d=" in data["html"]
-    assert "Открыть QR-код" in data["html"]
-    assert "Открыть ссылку" in data["html"]
-    assert 'target="_blank"' in data["html"]
-    assert "burm-server.com" not in data["html"]
+    assert data["wait_seconds"] == 60
+    assert "Подключить" in data["html"]
+    assert "Подключиться по QR-коду" not in data["html"]
+    assert 'src="/users/push-channel/qr/"' in data["artifacts_html"]
+    assert "burm-server.com" in data["artifacts_html"]
+    assert "push-share-url" in data["artifacts_html"]
     user.refresh_from_db()
     assert user.push_topic is not None
     assert user.push_activation_code is not None
