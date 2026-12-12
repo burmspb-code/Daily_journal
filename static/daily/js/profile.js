@@ -14,12 +14,109 @@ function getCookie(name) {
     return cookieValue;
 }
 
-// Загрузка формы профиля при открытии модального окна
+// Профиль: загрузка формы, подключение push-канала и сохранение изменений
 document.addEventListener('DOMContentLoaded', function() {
     const profileModal = document.getElementById('editProfileModal');
     const profileFormContainer = document.getElementById('profile-form-container');
     const profileForm = document.getElementById('edit-profile-form');
 
+    let pollTimer = null;
+    let pollDeadline = 0;
+    let lastStatus = null;
+
+    function stopPolling() {
+        if (pollTimer !== null) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+        }
+    }
+
+    function csrfToken() {
+        return getCookie('csrftoken') ||
+            document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+    }
+
+    function apiRequest(url, options = {}) {
+        const headers = {
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRFToken': csrfToken(),
+            ...(options.headers || {})
+        };
+        return fetch(url, { ...options, headers }).then(response => {
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            return response.json();
+        });
+    }
+
+    function connectionBlock() {
+        return profileFormContainer
+            ? profileFormContainer.querySelector('#push-connection')
+            : null;
+    }
+
+    function setConnectionBlock(html) {
+        const block = connectionBlock();
+        if (block) {
+            block.outerHTML = html;
+        } else if (profileFormContainer) {
+            profileFormContainer.insertAdjacentHTML('beforeend', html);
+        }
+    }
+
+    function setMessage(text) {
+        const message = profileFormContainer?.querySelector('#push-connect-message');
+        if (message) {
+            message.textContent = text;
+        }
+    }
+
+    function notify(text, kind) {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(text, kind);
+        }
+    }
+
+    // Короткий опрос каждые 2,5 с вместо удержания запроса на 60 с:
+    // sync-воркеры gunicorn не блокируются, nginx не упирается в таймаут.
+    function startPolling() {
+        stopPolling();
+        const block = connectionBlock();
+        if (!block || block.dataset.status !== 'pending') {
+            return;
+        }
+        const waitSeconds = Number(block.dataset.waitSeconds || 60);
+        pollDeadline = Date.now() + waitSeconds * 1000;
+        lastStatus = 'pending';
+        setMessage('Ожидаем подтверждение из MobileGateway…');
+
+        pollTimer = setInterval(function() {
+            if (Date.now() >= pollDeadline) {
+                stopPolling();
+                setMessage(
+                    'Время ожидания истекло. Код остаётся действительным — ' +
+                    'нажмите «Подключиться» снова, чтобы перепоказать QR.'
+                );
+                return;
+            }
+            apiRequest('/users/api/v1/push-channel/status/')
+                .then(data => {
+                    if (data.status === lastStatus) {
+                        return;
+                    }
+                    lastStatus = data.status;
+                    setConnectionBlock(data.html);
+                    if (data.status === 'connected') {
+                        stopPolling();
+                        notify('Push-уведомления подключены', 'success');
+                    }
+                })
+                .catch(() => {});
+        }, 2500);
+    }
+
+    // Загрузка формы профиля при открытии модального окна
     if (profileModal && profileFormContainer) {
         profileModal.addEventListener('show.bs.modal', function() {
             profileFormContainer.innerHTML = `
@@ -29,7 +126,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                 </div>`;
 
-            // Загружаем только поля формы, а не целую страницу
             fetch('/users/profile/', {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             })
@@ -45,6 +141,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 })
                 .then(html => {
                     profileFormContainer.innerHTML = html;
+                    startPolling();
                 })
                 .catch(error => {
                     if (error.message === 'redirected') {
@@ -55,6 +152,51 @@ document.addEventListener('DOMContentLoaded', function() {
                             Не удалось загрузить форму профиля. Обновите страницу и попробуйте снова.
                         </div>`;
                 });
+        });
+
+        profileModal.addEventListener('hide.bs.modal', stopPolling);
+    }
+
+    // Кнопки подключения/отключения живут внутри динамически загружаемой формы
+    if (profileFormContainer) {
+        profileFormContainer.addEventListener('click', function(e) {
+            const connectButton = e.target.closest('[data-push-connect]');
+            if (connectButton) {
+                e.preventDefault();
+                connectButton.disabled = true;
+                apiRequest('/users/api/v1/push-channel/connect/', { method: 'POST' })
+                    .then(data => {
+                        setConnectionBlock(data.html);
+                        startPolling();
+                    })
+                    .catch(() => notify('Не удалось начать подключение', 'error'))
+                    .finally(() => { connectButton.disabled = false; });
+                return;
+            }
+
+            const disconnectButton = e.target.closest('[data-push-disconnect]');
+            if (disconnectButton) {
+                e.preventDefault();
+                stopPolling();
+                apiRequest('/users/api/v1/push-channel/disconnect/', { method: 'POST' })
+                    .then(data => {
+                        setConnectionBlock(data.html);
+                        notify('Push-уведомления отключены', 'success');
+                    })
+                    .catch(() => notify('Не удалось отключить канал', 'error'));
+                return;
+            }
+
+            const copyButton = e.target.closest('[data-push-copy-link]');
+            if (copyButton) {
+                e.preventDefault();
+                const link = copyButton.dataset.link;
+                if (navigator.clipboard && link) {
+                    navigator.clipboard.writeText(link).then(() => {
+                        copyButton.textContent = 'Скопировано';
+                    }).catch(() => {});
+                }
+            }
         });
     }
 
@@ -114,11 +256,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     profileFormContainer.prepend(alert);
                 })
                 .catch(error => {
-                    if (typeof window.showNotification === 'function') {
-                        window.showNotification('Ошибка при сохранении профиля', 'error');
-                    } else {
-                        console.error('Ошибка при сохранении профиля:', error);
-                    }
+                    notify('Ошибка при сохранении профиля', 'error');
                 });
         });
     }

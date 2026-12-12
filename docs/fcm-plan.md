@@ -194,9 +194,22 @@ QR отдаётся отдельным web view (например, `GET /users/p
 - Добавлены поля `CustomUser.push_topic`, `push_activation_code`, `push_confirmed_at`; модель `RustoreDevice` удалена (`users/0009`). Существующим пользователям с включённой галочкой каналы созданы data-миграцией.
 - Удалены token API, подписные/реконсиляционные Celery-задачи, env `RUSTORE_DELIVERY_MODE`/`RUSTORE_RECONCILE_ENABLED` и `PeriodicTask` (`daily/0020`).
 - `users/push_channel.py`: генерация, confirm, ротация, отключение, QR-конверт и PNG; общая для веб-формы и `/me/` функция `apply_notifications_change`.
-- `POST /users/api/v1/push-channel/confirm/` — `AllowAny`, без JWT, лимит 10 запросов/час на IP (`users/throttles.py`). Код отключённого канала тоже отклоняется.
-- `GET /users/push-channel/qr/` — PNG только для авторизованного владельца с включённой галочкой, заголовок `Cache-Control: no-store`; в веб-профиле QR показывается под чекбоксом.
+- `POST /users/api/v1/push-channel/confirm/` — `AllowAny`, без JWT, лимит 10 запросов/час на IP (`users/throttles.py`).
+- `GET /users/push-channel/qr/` — PNG для авторизованного владельца, заголовок `Cache-Control: no-store`; галочка больше не является условием показа (см. раздел 14).
 - Отличие от плана: `send_push_channel_control(user_id, control_type, push_topic=None)` принимает топик явно. Иначе отложенный `on_commit`-колбэк мог бы отправить `channel_disabled` в уже ротированный топик.
 - Endpoint в QR строится из `PUSH_CHANNEL_BASE_URL` (по умолчанию `https://burm-server.com`), что гарантирует HTTPS и разрешённый хост.
 - Зависимость `qrcode` добавлена в `pyproject.toml` и lock-файл.
-- Проверки: `ruff check .`, `poetry run pytest -q` (101 passed), `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate` — зелёные. AST-аудит docstrings новых функций/классов — без пропусков.
+- Проверки: `ruff check .`, `poetry run pytest -q` (106 passed), `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate` — зелёные. AST-аудит docstrings новых функций/классов — без пропусков.
+
+## 14. Подключение кнопками вместо ручной галочки (12.12.2026)
+
+По просьбе пользователя интерфейс профиля переработан:
+
+- Галочка `fcm_notifications` в веб-профиле стала read-only индикатором и удалена из полей `UserProfileForm`. Приложение выставляет её через `confirm` (сервер ставит `fcm_notifications=True` и `push_confirmed_at`).
+- В профиле добавлены две кнопки: «Подключиться по QR-коду» и «Подключиться по ссылке». Общая разметка живёт в `users/partials/push_connection.html`; AJAX-эндпоинты возвращают свежий HTML этого блока.
+- Новые API: `POST /users/api/v1/push-channel/connect/`, `GET /users/api/v1/push-channel/status/`, `POST /users/api/v1/push-channel/disconnect/`.
+- QR-конверт дополнен полями `payload.wait_endpoint`, `payload.wait_until` и `payload.poll_interval_ms`. `expires_at` остаётся `null`: 60 секунд — только окно ожидания интерфейса, а не срок жизни кода.
+- Браузер опрашивает статус каждые 2,5 секунды не дольше 60 секунд (без long polling, чтобы не занимать sync-воркеры gunicorn и не упираться в таймаут nginx). По истечении окна QR/ссылка перепоказываются без ротации.
+- Второй способ: `GET /users/push-channel/link/?d=<base64url конверта>`; приложение декодирует `d` и использует тот же обработчик `push_channel_confirm`. Страница в браузере показывает тот же QR.
+- «Отмена» в модалке только закрывает её; для отключения есть отдельная кнопка, которая очищает код и отправляет `channel_disabled`. Следующее подключение создаёт новый канал.
+- Контракт для разработчиков MobileGateway обновлён в `docs/mobilegateway.md`.

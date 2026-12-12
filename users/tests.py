@@ -28,8 +28,12 @@ from users.exceptions import InvalidActivationCode
 from users.models import CustomUser
 from users.push_channel import (
     apply_notifications_change,
+    channel_status,
     confirm_channel,
+    decode_link_payload,
+    disable_channel,
     generate_channel,
+    link_payload_url,
     mask_secret,
     qr_payload,
     qr_png,
@@ -542,8 +546,29 @@ def test_confirm_channel_rejects_unknown_and_disabled_code():
 
     user = make_user("disabled-channel", "disabled-channel@example.com")
     generate_channel(user)
+    old_code = user.push_activation_code
+    with mock.patch("daily.tasks.send_push_channel_control"):
+        disable_channel(user)
     with pytest.raises(InvalidActivationCode):
-        confirm_channel(user.push_activation_code)
+        confirm_channel(old_code)
+
+
+@pytest.mark.django_db
+def test_confirm_channel_sets_flag_from_application():
+    """Подтверждение от приложения само включает галочку и публикацию."""
+    user = make_user("app-connect", "app-connect@example.com")
+    generate_channel(user)
+    assert user.fcm_notifications is False
+    assert channel_status(user) == "pending"
+
+    topic, sender = confirm_channel(user.push_activation_code)
+
+    user.refresh_from_db()
+    assert topic == user.push_topic
+    assert sender == "Daily Journal"
+    assert user.fcm_notifications is True
+    assert user.push_confirmed_at is not None
+    assert channel_status(user) == "connected"
 
 
 @pytest.mark.django_db
@@ -608,26 +633,144 @@ def test_qr_payload_and_png():
     assert payload["endpoint"] == "https://burm-server.com/users/api/v1/push-channel/confirm/"
     assert payload["payload"]["code"] == user.push_activation_code
     assert payload["payload"]["sender"] == "Daily Journal"
+    assert payload["payload"]["expires_at"] is None
+    assert payload["payload"]["wait_endpoint"] == (
+        "https://burm-server.com/users/api/v1/push-channel/status/"
+    )
+    assert payload["payload"]["poll_interval_ms"] == 2500
+    assert "wait_until" in payload["payload"]
     assert user.push_topic not in json.dumps(payload)
     assert qr_png(payload).getvalue().startswith(b"\x89PNG\r\n\x1a\n")
 
 
 @pytest.mark.django_db
-def test_qr_view_requires_login_and_enabled_channel(client):
-    """QR доступен только владельцу с включённой галочкой и не кэшируется."""
+def test_qr_view_requires_login_and_works_before_connection(client):
+    """QR доступен владельцу ещё до подтверждения и не кэшируется."""
     url = reverse("users:push_channel_qr")
     user = make_user("qr-view", "qr-view@example.com")
 
     assert client.get(url).status_code in (302, 403)
-    client.force_login(user)
-    assert client.get(url).status_code == 404
 
-    enable_push(user)
+    client.force_login(user)
     response = client.get(url)
 
     assert response.status_code == 200
     assert response["Content-Type"] == "image/png"
     assert response["Cache-Control"] == "no-store"
+    user.refresh_from_db()
+    assert user.push_topic is not None
+    assert channel_status(user) == "pending"
+
+
+@pytest.mark.django_db
+def test_connect_endpoint_returns_pending_and_two_methods():
+    """Кнопка подключения создаёт канал и возвращает оба способа в HTML."""
+    user = make_user("connect-api", "connect-api@example.com")
+    client = api_client_for(user)
+
+    response = client.post(reverse("users:api_push_channel_connect"))
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "pending"
+    assert "Подключиться по QR-коду" in data["html"]
+    assert "Подключиться по ссылке" in data["html"]
+    assert "/users/push-channel/qr/" in data["html"]
+    assert "/users/push-channel/link/?d=" in data["html"]
+    user.refresh_from_db()
+    assert user.push_topic is not None
+    assert user.push_activation_code is not None
+    assert user.fcm_notifications is False
+
+
+@pytest.mark.django_db
+def test_status_endpoint_tracks_confirmation():
+    """Опрос статуса показывает connected после подтверждения приложением."""
+    user = make_user("status-api", "status-api@example.com")
+    client = api_client_for(user)
+    connect_url = reverse("users:api_push_channel_connect")
+    status_url = reverse("users:api_push_channel_status")
+
+    client.post(connect_url)
+    assert client.get(status_url).json()["status"] == "pending"
+
+    APIClient().post(
+        reverse("users:api_push_channel_confirm"),
+        {"code": user.push_activation_code},
+        format="json",
+    )
+    user.refresh_from_db()
+    data = client.get(status_url).json()
+
+    assert data["status"] == "connected"
+    assert "подключены" in data["html"]
+
+
+@pytest.mark.django_db
+def test_disconnect_endpoint_clears_code_and_rotates_on_next_connect(
+    django_capture_on_commit_callbacks,
+):
+    """Отключение инвалидирует код, следующее подключение создаёт новый канал."""
+    user = make_user("disconnect-api", "disconnect-api@example.com")
+    client = api_client_for(user)
+    client.post(reverse("users:api_push_channel_connect"))
+    user.refresh_from_db()
+    old_topic = user.push_topic
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with mock.patch("daily.tasks.send_push_channel_control") as control_task:
+            response = client.post(reverse("users:api_push_channel_disconnect"))
+
+    control_task.delay.assert_called_once_with(user.id, "channel_disabled", old_topic)
+    assert response.json()["status"] == "off"
+    user.refresh_from_db()
+    assert user.fcm_notifications is False
+    assert user.push_activation_code is None
+    assert user.push_confirmed_at is None
+
+    response = client.post(reverse("users:api_push_channel_connect"))
+    user.refresh_from_db()
+    assert response.json()["status"] == "pending"
+    assert user.push_topic != old_topic
+
+
+@pytest.mark.django_db
+def test_link_payload_roundtrip_and_page(client):
+    """Ссылка несёт тот же конверт и открывает страницу с QR."""
+    user = make_user("link-owner", "link-owner@example.com")
+    generate_channel(user)
+    url = link_payload_url(qr_payload(user))
+
+    encoded = url.split("?d=", 1)[1]
+    payload = decode_link_payload(encoded)
+    assert payload["action"] == "push_channel_confirm"
+    assert payload["payload"]["code"] == user.push_activation_code
+    assert payload["payload"]["sender"] == "Daily Journal"
+
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "Подключение к" in response.content.decode("utf-8")
+
+    bad = client.get(reverse("users:push_channel_link") + "?d=bad")
+    assert bad.status_code == 404
+
+
+@pytest.mark.django_db
+def test_web_profile_form_does_not_change_push_flag(client):
+    """Веб-форма не редактирует флаг: его выставляет приложение."""
+    user = make_user("web-channel", "web-channel@example.com")
+    client.force_login(user)
+
+    response = client.post(
+        reverse("users:profile"),
+        {"email_notifications": "on"},
+        HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+    )
+
+    user.refresh_from_db()
+    assert response.json()["success"] is True
+    assert user.fcm_notifications is False
+    assert user.push_topic is None
 
 
 @pytest.mark.django_db
@@ -655,33 +798,6 @@ def test_user_me_patch_creates_channel_and_rotates_on_reenable(django_capture_on
     assert user.push_topic != first_topic
     assert user.push_activation_code != first_code
     assert user.push_confirmed_at is None
-
-
-@pytest.mark.django_db
-def test_web_profile_form_syncs_channel(client, django_capture_on_commit_callbacks):
-    """Веб-профиль использует ту же логику включения и отключения канала."""
-    user = make_user("web-channel", "web-channel@example.com")
-    client.force_login(user)
-    url = reverse("users:profile")
-    headers = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
-
-    with django_capture_on_commit_callbacks(execute=False):
-        response = client.post(
-            url, {"fcm_notifications": "on", "email_notifications": "on"}, **headers
-        )
-    user.refresh_from_db()
-    assert response.status_code == 200
-    assert response.json()["success"] is True
-    assert user.fcm_notifications is True
-    assert user.push_topic is not None
-
-    topic = user.push_topic
-    with django_capture_on_commit_callbacks(execute=True):
-        with mock.patch("daily.tasks.send_push_channel_control") as control_task:
-            client.post(url, {"email_notifications": "on"}, **headers)
-    user.refresh_from_db()
-    assert user.fcm_notifications is False
-    control_task.delay.assert_called_once_with(user.id, "channel_disabled", topic)
 
 
 @pytest.mark.django_db

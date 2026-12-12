@@ -22,7 +22,11 @@ from users.views import (
     EmailConfirmationSentView,
     EmailConfirmView,
     PushChannelConfirmAPIView,
+    PushChannelConnectAPIView,
+    PushChannelDisconnectAPIView,
+    PushChannelLinkView,
     PushChannelQRView,
+    PushChannelStatusAPIView,
     ResendActivationView,
     UserMeAPIView,
     UserPasswordResetAPIView,
@@ -111,6 +115,12 @@ urlpatterns = [
         PushChannelQRView.as_view(),
         name="push_channel_qr",
     ),
+    # Ссылка подключения: хранит тот же конверт, что и QR
+    path(
+        "push-channel/link/",
+        PushChannelLinkView.as_view(),
+        name="push_channel_link",
+    ),
     # =========================================================================
     # REST API V1 (ДЛЯ МОБИЛЬНЫХ ПРИЛОЖЕНИЙ И ФРОНТЕНДА)
     # =========================================================================
@@ -164,6 +174,21 @@ urlpatterns = [
         "api/v1/push-channel/confirm/",
         PushChannelConfirmAPIView.as_view(),
         name="api_push_channel_confirm",
+    ),
+    path(
+        "api/v1/push-channel/connect/",
+        PushChannelConnectAPIView.as_view(),
+        name="api_push_channel_connect",
+    ),
+    path(
+        "api/v1/push-channel/status/",
+        PushChannelStatusAPIView.as_view(),
+        name="api_push_channel_status",
+    ),
+    path(
+        "api/v1/push-channel/disconnect/",
+        PushChannelDisconnectAPIView.as_view(),
+        name="api_push_channel_disconnect",
     ),
     path("api/v1/password-reset/", UserPasswordResetAPIView.as_view(), name="api_password_reset"),
     path(

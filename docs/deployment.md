@@ -42,8 +42,9 @@
   ```bash
   docker compose -f docker-compose.prod.yml exec -T web python manage.py shell -c "from django_celery_beat.models import PeriodicTask; print(PeriodicTask.objects.filter(task='daily.tasks.sync_rustore_subscriptions').count())"
   ```
-- Включение/выключение галочки: `PATCH /users/api/v1/me/` или веб-профиль. При включении создаётся канал и показывается QR (`GET /users/push-channel/qr/`, только PNG для владельца, `Cache-Control: no-store`); при выключении ставится в очередь data-only `channel_disabled`. Повторное включение ротирует топик и код.
-- Confirmed-эндпоинт публичный, секрет — код, лимит 10 запросов/час на IP.
+- В веб-профиле галочка read-only: пользователь нажимает «Подключиться по QR-коду» или «Подключиться по ссылке». Сервер готовит канал через `POST /users/api/v1/push-channel/connect/`, браузер опрашивает `GET /users/api/v1/push-channel/status/` каждые 2,5 с до 60 с и сам обновляет галочку после `confirm`. Явное отключение — `POST /users/api/v1/push-channel/disconnect/` (код очищается, уходит `channel_disabled`); следующее подключение ротирует канал.
+- QR доступен по `GET /users/push-channel/qr/` (PNG для владельца, `Cache-Control: no-store`), ссылка — `GET /users/push-channel/link/?d=<base64url конверта>`. 60 секунд относятся только к ожиданию интерфейса: код не истекает до отключения.
+- Confirm-эндпоинт публичный, секрет — код, лимит 10 запросов/час на IP. После успешного confirm сервер выставляет `fcm_notifications=True` и `push_confirmed_at`.
 - Smoke-проверка перед проверкой бэкенда: консоль RuStore → проект → вкладка «Тестовые уведомления» → вставить push-токен устройства и отправить тестовый пуш.
 - После деплоя: применить миграции, рестарт `web`/`celery`/`celery-beat`, отсканировать QR в MobileGateway и дождаться напоминания. Проверить в БД запись `NotificationAttempt(channel="rustore", status="sent")` и отсутствие новых пушей после снятия галочки. 429/5xx/сеть ретраятся Celery, 400/403 терминальные.
 
