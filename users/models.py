@@ -81,6 +81,32 @@ class CustomUser(AbstractUser):
         help_text="Получать пуш-уведомления в мобильном приложении через RuStore"
     )
 
+    # Секретный канал RuStore для MobileGateway. Имя топика не должно быть
+    # угадываемым: доступ к чужим напоминаниям даёт знание push_topic,
+    # поэтому в БД хранится случайное имя с префиксом приложения.
+    push_topic = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        verbose_name="Топик push-канала",
+        help_text="Секретное имя топика RuStore, известное только серверу и MobileGateway",
+    )
+    push_activation_code = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        verbose_name="Код активации push-канала",
+        help_text="Секрет из QR-кода; многоразовый до ротации канала",
+    )
+    push_confirmed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Время подтверждения push-канала",
+        help_text="Когда MobileGateway подтвердил код и подписался на топик",
+    )
+
     # Метка времени последней отправки ссылки активации. Служит для
     # ограничения частоты повторных отправок: пользователь не должен
     # спамить почтовым сервисом одним и тем же письмом.
@@ -112,59 +138,6 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return f"{self.username} ({self.email})"
-
-
-class RustoreDevice(models.Model):
-    """Устройство пользователя, зарегистрированное для пушей через RuStore Push.
-
-    Хранит push-токен, полученный мобильным приложением методом
-    ``RuStorePushClient.getToken()``. Один пользователь может иметь несколько
-    устройств; при устаревшем токене (ответ 400/404 от RuStore) запись
-    помечается неактивной вместо удаления, чтобы сохранить историю.
-    """
-
-    user = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="rustore_devices",
-        verbose_name="Пользователь",
-    )
-    token = models.CharField(
-        max_length=4096,
-        unique=True,
-        verbose_name="Push-токен RuStore",
-        help_text="Токен устройства, полученный через RuStore Push SDK",
-    )
-    is_active = models.BooleanField(
-        default=True,
-        verbose_name="Активен",
-        help_text="Неактивные токены не участвуют в рассылке",
-    )
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-        verbose_name="Время регистрации",
-    )
-    updated_at = models.DateTimeField(
-        auto_now=True,
-        verbose_name="Время обновления",
-    )
-
-    class Meta:
-        """Класс метаданных."""
-
-        verbose_name = "Устройство RuStore Push"
-        verbose_name_plural = "Устройства RuStore Push"
-        ordering = ("-updated_at",)
-        indexes = (models.Index(fields=["user", "is_active"]),)
-
-    def __str__(self) -> str:
-        """Возвращает краткое представление устройства с маскированным токеном."""
-        return f"{self.user} | {self.masked_token} | {'активен' if self.is_active else 'неактивен'}"
-
-    @property
-    def masked_token(self) -> str:
-        """Возвращает хвост токена для безопасного вывода в админке и логах."""
-        return f"...{self.token[-8:]}" if len(self.token) > 8 else "***"
 
 
 class TariffPlans(models.Model):

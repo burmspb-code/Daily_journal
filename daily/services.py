@@ -17,7 +17,6 @@ from daily.tasks import (
     send_rustore_notification,
     send_telegram_notification,
 )
-from users.models import RustoreDevice
 
 logger = logging.getLogger(__name__)
 
@@ -462,28 +461,23 @@ class ReminderNotificationService:
                     task_changed = True
 
             # --- RuStore Push ---
-            if task.owner.fcm_notifications:
-                tokens = list(
-                    RustoreDevice.objects.filter(
-                        user=task.owner,
-                        is_active=True,
-                    ).values_list("token", flat=True)
-                )
-                if tokens:
-                    if self._enqueue_notification(
-                        task=task,
-                        channel=NotificationAttempt.CHANNEL_RUSTORE,
-                        celery_task=send_rustore_notification,
-                        delivery_kwargs={
-                            "tokens": tokens,
-                            "task_name": task.title,
-                            "deadline": deadline_str,
-                            "is_late": is_late,
-                            "task_id": task.id,
-                        },
-                        tasks_to_delay=tasks_to_delay,
-                    ):
-                        task_changed = True
+            # Публикация идёт только в секретный топик пользователя. Токены
+            # устройств серверу неизвестны: подпиской занимается MobileGateway.
+            if task.owner.fcm_notifications and task.owner.push_topic:
+                if self._enqueue_notification(
+                    task=task,
+                    channel=NotificationAttempt.CHANNEL_RUSTORE,
+                    celery_task=send_rustore_notification,
+                    delivery_kwargs={
+                        "push_topic": task.owner.push_topic,
+                        "task_name": task.title,
+                        "deadline": deadline_str,
+                        "is_late": is_late,
+                        "task_id": task.id,
+                    },
+                    tasks_to_delay=tasks_to_delay,
+                ):
+                    task_changed = True
 
             # --- Перевод статуса ---
             # Статус IN_PROGRESS ставится независимо от наличия включённых

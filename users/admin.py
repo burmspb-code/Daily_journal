@@ -3,7 +3,8 @@ from django.contrib.auth.admin import UserAdmin
 
 # Импортируем именно админские формы
 from users.forms import CustomUserAdminCreationForm, CustomUserChangeForm
-from users.models import CustomUser, RustoreDevice, TariffPlans
+from users.models import CustomUser, TariffPlans
+from users.push_channel import mask_secret
 
 
 class TariffPlansInline(admin.StackedInline):
@@ -60,7 +61,14 @@ class CustomUserAdmin(UserAdmin):
         ),
         (
             "Уведомления",
-            {"fields": ("email_notifications", "fcm_notifications")},
+            {
+                "fields": (
+                    "email_notifications",
+                    "fcm_notifications",
+                    "masked_push_topic",
+                    "push_confirmed_at",
+                )
+            },
         ),
         (
             "Права доступа",
@@ -90,7 +98,12 @@ class CustomUserAdmin(UserAdmin):
         ),
     )
 
-    readonly_fields = ("last_login", "date_joined")
+    readonly_fields = ("last_login", "date_joined", "masked_push_topic", "push_confirmed_at")
+
+    @admin.display(description="Топик push-канала")
+    def masked_push_topic(self, obj):
+        """Показывает только хвост секретного топика для безопасности."""
+        return mask_secret(obj.push_topic)
 
     def save_model(self, request, obj, form, change):
         """Принудительно создаем тарифный план при сохранении пользователя."""
@@ -119,17 +132,6 @@ class CustomUserAdmin(UserAdmin):
             return obj.tariff_plan.get_plan_name_display()
         except TariffPlans.DoesNotExist:
             return "Нет тарифа"
-
-
-@admin.register(RustoreDevice)
-class RustoreDeviceAdmin(admin.ModelAdmin):
-    """Панель администратора для зарегистрированных устройств RuStore Push."""
-
-    list_display = ("user", "masked_token", "is_active", "updated_at")
-    list_filter = ("is_active",)
-    search_fields = ("user__username", "user__email")
-    readonly_fields = ("masked_token", "created_at", "updated_at")
-    fields = ("user", "masked_token", "is_active", "created_at", "updated_at")
 
 
 @admin.register(TariffPlans)

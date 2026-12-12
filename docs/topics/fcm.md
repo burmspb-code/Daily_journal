@@ -6,24 +6,31 @@ created: 2026-12-10
 
 ## Цель
 
-Пуш-уведомления для мобильного приложения Daily Journal. Реализовано через RuStore Push (FCM-совместимый API) как третий канал наряду с Email и Telegram.
+Пуш-уведомления для мобильного приложения Daily Journal через RuStore Push (FCM-совместимый API) как третий канал наряду с Email и Telegram. Финальная схема — QR-активация секретного канала в отдельном приложении MobileGateway.
 
 ## Решено
 
-- Отправка через RuStore API `POST https://vkpns.rustore.ru/v1/projects/{project_id}/messages:send`, авторизация `Bearer {ss_token}`, без `firebase-admin`.
-- `project_id` и сервисный токен передаются через env (`RUSTORE_PROJECT_ID`, `RUSTORE_SERVICE_TOKEN`), в репозиторий не попадают.
-- TTL пуша — 1 час (`RUSTORE_PUSH_TTL`): по умолчанию RuStore хранит недоставленное сообщение 4 недели.
-- Deep link не используется: приложение открывает главный экран и добавляет уведомление в список; в `data` передаются строки `task_id`, `type`, `deadline`, `is_late`.
-- Хранение токенов — модель `RustoreDevice` (несколько устройств, деактивация при 400/404); флаг `fcm_notifications` по умолчанию `False`.
+- Провайдер — RuStore Push, REST через `requests`, без `firebase-admin`.
+- Канал в БД — `NotificationAttempt.CHANNEL_RUSTORE`; TTL пуша 1 час; deep link не используется.
+- Доставка — по топику на пользователя. Имя топика **секретное** (`dj_<random>`), а не `user-<id>`: при клиентской подписке угадываемое имя дало бы доступ к чужим напоминаниям.
+- User выбирает способ «MobileGateway» галочкой `fcm_notifications`; сервер генерирует `push_topic` и код активации, показывает QR.
+- QR содержит `endpoint` confirm-эндпоинта и код; топик возвращается в ответе confirm.
+- Код многоразовый до ротации; QR генерируется на сервере.
+- Снятие галочки: `fcm_notifications=False` + data-only `channel_disabled` в топик, клиент отписывается (best effort); при повторном включении — новый топик/код/QR.
+- Отдельной кнопки «отозвать доступ» нет; её роль выполняет повторное включение с ротацией.
+- QR несёт `payload.sender` (стабильное имя приложения, ключ канала); confirm и каждый push дублируют `sender`, приложение сверяет их. Топики уникальны префиксом по sender (`dj_`).
+- Никакой регистрации push-токенов на сервере: `RustoreDevice`, token API, подписные задачи и реконсиляция удаляются.
 
 ## Сделано
 
-- Добавлены `RUSTORE_*` настройки и шаблон `.env.sample`.
-- Созданы модели `RustoreDevice` и `CustomUser.fcm_notifications`, миграции `users/0007` и `daily/0018`.
-- Добавлены API `POST/DELETE /users/api/v1/fcm-token/` и флаг в `/api/v1/me/`, профиль и админка.
-- Добавлены канал `NotificationAttempt.CHANNEL_RUSTORE` и Celery-задача `send_rustore_notification` с ретраями и деактивацией устаревших токенов.
-- Конвейер `ReminderNotificationService` ставит RuStore-пуши в очередь при включённом флаге и наличии активных токенов.
-- Написаны тесты API и конвейера; `ruff check .` и `poetry run pytest -q` — зелёные (91 passed).
+- Реализована **финальная** схема QR-активации по `docs/fcm-plan.md`:
+  - поля `push_topic`, `push_activation_code`, `push_confirmed_at` в `CustomUser` (`users/0009`);
+  - `users/push_channel.py` — генерация, confirm, ротация, отключение, QR-конверт и PNG; общая логика галочки для веб-формы и `/me/`;
+  - `POST /users/api/v1/push-channel/confirm/` (AllowAny, без JWT, 10 запросов/час на IP) и `GET /users/push-channel/qr/` (PNG, no-store);
+  - публикация только в секретный топик, data-only `channel_disabled`, повторная проверка флага перед отправкой;
+  - удалены `RustoreDevice`, token API, подписные/реконсиляционные задачи и env (`users/0009`, `daily/0020`).
+- Документация обновлена: `docs/fcm-plan.md`, `docs/mobilegateway.md`, `docs/decisions.md`, `docs/deployment.md`, `docs/INDEX.md`.
+- Проверки: `ruff check .`, `poetry run pytest -q` (101 passed), `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate` — зелёные.
 
 ## Блокировка
 
@@ -31,23 +38,17 @@ created: 2026-12-10
 
 ## Следующий шаг
 
-После деплоя сделать smoke-отправку из консоли RuStore и проверить запись `channel="rustore", status="sent"`; затем закрыть тему по `/o/finish`.
+Деплой на VPS по `docs/deployment.md` и smoke-проверка интеграции по `docs/mobilegateway.md`: QR → confirm → подписка → пуш → `channel_disabled` → ротация при повторном включении.
 
 ## Файлы
 
-- `.env.sample`
-- `config/settings.py`, `config/test_settings.py`
-- `daily/models.py`, `daily/migrations/0018_alter_notificationattempt_channel.py`
-- `daily/services.py`, `daily/tasks.py`, `daily/tests.py`
-- `users/models.py`, `users/migrations/0007_customuser_fcm_notifications_rustoredevice.py`
-- `users/admin.py`, `users/forms.py`, `users/serializers.py`, `users/urls.py`, `users/views.py`, `users/tests.py`
-- `tests/factories.py`
-- `docs/decisions.md`, `docs/deployment.md`, `docs/topics/fcm.md`
+- `docs/fcm-plan.md` (план), `docs/mobilegateway.md` (инструкция), `docs/decisions.md`, `docs/deployment.md`, `docs/INDEX.md`
+- Код: `config/settings.py`, `config/test_settings.py`, `.env.sample`, `pyproject.toml`, `users/models.py`, `users/views.py`, `users/serializers.py`, `users/urls.py`, `users/admin.py`, `users/forms.py`, `users/tests.py`, `users/rustore_topics.py`, `users/push_channel.py`, `users/throttles.py`, `users/exceptions.py`, `users/migrations/0009`, `daily/services.py`, `daily/tasks.py`, `daily/tests.py`, `daily/migrations/0020`, `tests/factories.py`, `users/templates/users/partials/profile_form.html`
 
 ## Затронутые темы
 
-- Почта на VPS (`closed/vps-smtp.md`) — изменены `config/settings.py` и `daily/tasks.py`.
+- Почта на VPS (`closed/vps-smtp.md`) — изменены `config/settings.py`, `daily/tasks.py`, `docs/deployment.md`.
 
 ## Связи
 
-- Почта на VPS (11.12): общие файлы `config/settings.py` и `daily/tasks.py`; статус той темы не менялся.
+- Почта на VPS (11.12): общие файлы `config/settings.py`, `daily/tasks.py`, `docs/deployment.md`; статус той темы не менялся.
