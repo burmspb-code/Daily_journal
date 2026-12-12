@@ -663,6 +663,34 @@ def test_qr_view_requires_login_and_works_before_connection(client):
 
 
 @pytest.mark.django_db
+def test_connect_endpoint_accepts_session_authentication(client):
+    """Браузер с сессионной кукой может начать подключение."""
+    user = make_user("session-connect", "session-connect@example.com")
+    client.force_login(user)
+
+    response = client.post(reverse("users:api_push_channel_connect"))
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+
+
+@pytest.mark.django_db
+def test_status_and_disconnect_accept_session_authentication(client, django_capture_on_commit_callbacks):
+    """Опрос статуса и отключение работают из браузера с сессией."""
+    user = make_user("session-status", "session-status@example.com")
+    client.force_login(user)
+    client.post(reverse("users:api_push_channel_connect"))
+
+    assert client.get(reverse("users:api_push_channel_status")).status_code == 200
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with mock.patch("daily.tasks.send_push_channel_control"):
+            response = client.post(reverse("users:api_push_channel_disconnect"))
+    assert response.status_code == 200
+    assert response.json()["status"] == "off"
+
+
+@pytest.mark.django_db
 def test_connect_endpoint_returns_pending_and_modal_artifacts():
     """Кнопка «Подключить» создаёт канал и возвращает QR и ссылку для окна."""
     user = make_user("connect-api", "connect-api@example.com")
