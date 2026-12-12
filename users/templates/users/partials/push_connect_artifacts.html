@@ -1,0 +1,21 @@
+<div class="text-center">
+    <p class="small text-white-50 mb-2">
+        Отсканируйте QR-код в приложении MobileGateway — галочка в профиле выставится сама.
+    </p>
+    <img src="{{ qr_url }}" alt="QR-код подключения" class="img-fluid bg-white p-2 rounded"
+         style="max-width: 230px;">
+
+    <hr class="border-secondary my-3">
+
+    <p class="small text-white-50 mb-2">
+        Или скопируйте ссылку и откройте её на телефоне в MobileGateway.
+    </p>
+    <div class="input-group input-group-sm">
+        <input id="push-share-url" class="form-control form-control-sm" readonly
+               value="{{ share_url }}">
+        <button type="button" class="btn btn-outline-warning btn-sm" data-push-copy-share>
+            Копировать
+        </button>
+    </div>
+    <p class="small text-white-50 mt-2 mb-0">Отправитель: {{ sender }}</p>
+</div>
