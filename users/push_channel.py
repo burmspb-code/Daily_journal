@@ -45,8 +45,8 @@ STATUS_PENDING = "pending"
 STATUS_CONNECTED = "connected"
 
 # Окно ожидания относится только к интерфейсу: код остаётся многоразовым
-# до ротации и не истекает через 60 секунд.
-WAIT_SECONDS = 60
+# до ротации и не истекает через 180 секунд.
+WAIT_SECONDS = 180
 POLL_INTERVAL_MS = 2500
 
 # Хвост секрета в логах: полные значения никогда не попадают в логи.
@@ -186,7 +186,7 @@ def disable_channel(user: CustomUser) -> None:
         return
 
     # Топик передаётся явно: до выполнения on_commit пользователь успеет
-    # нажать «Подключиться» и ротировать канал, поэтому читать его из БД в
+    # включить галочку и ротировать канал, поэтому читать его из БД в
     # задаче нельзя — сообщение ушло бы в новый канал.
     topic = user.push_topic
     from daily.tasks import send_push_channel_control
@@ -220,7 +220,7 @@ def qr_payload(user: CustomUser) -> dict:
         "endpoint": _confirm_endpoint(),
         "payload": {
             "code": user.push_activation_code,
-            # Код многоразовый до ротации; 60 секунд — только окно ожидания UI.
+            # Код многоразовый до ротации; 180 секунд — только окно ожидания UI.
             "expires_at": None,
             "sender": SENDER_NAME,
             "wait_endpoint": _absolute_url(STATUS_URL_NAME),
@@ -277,7 +277,7 @@ def connection_methods(user: CustomUser) -> list[dict]:
         {
             "id": "qr",
             "kind": "qr",
-            "title": "Подключиться по QR-коду",
+            "title": "QR-код",
             "link_label": "Открыть QR-код",
             "hint": "QR-код откроется в новом окне — отсканируйте его в MobileGateway.",
             "artifact_url": reverse(QR_URL_NAME),
@@ -285,7 +285,7 @@ def connection_methods(user: CustomUser) -> list[dict]:
         {
             "id": "link",
             "kind": "link",
-            "title": "Подключиться по ссылке",
+            "title": "Ссылка",
             "link_label": "Открыть ссылку",
             "hint": "Страница со ссылкой откроется в новом окне.",
             "artifact_url": f"{reverse(LINK_URL_NAME)}?d={_encoded_payload(payload)}",

@@ -692,7 +692,7 @@ def test_status_and_disconnect_accept_session_authentication(client, django_capt
 
 @pytest.mark.django_db
 def test_connect_endpoint_returns_pending_and_modal_artifacts():
-    """Кнопка «Подключить» создаёт канал и возвращает QR и ссылку для окна."""
+    """Включение галочки создаёт канал и возвращает QR и ссылку для окна."""
     user = make_user("connect-api", "connect-api@example.com")
     client = api_client_for(user)
 
@@ -701,9 +701,8 @@ def test_connect_endpoint_returns_pending_and_modal_artifacts():
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "pending"
-    assert data["wait_seconds"] == 60
-    assert "Подключить" in data["html"]
-    assert "Подключиться по QR-коду" not in data["html"]
+    assert data["wait_seconds"] == 180
+    assert "html" not in data
     assert 'src="/users/push-channel/qr/"' in data["artifacts_html"]
     assert "burm-server.com" in data["artifacts_html"]
     assert "push-share-url" in data["artifacts_html"]
@@ -733,7 +732,7 @@ def test_status_endpoint_tracks_confirmation():
     data = client.get(status_url).json()
 
     assert data["status"] == "connected"
-    assert "подключены" in data["html"]
+    assert "html" not in data
 
 
 @pytest.mark.django_db
@@ -786,21 +785,27 @@ def test_link_payload_roundtrip_and_page(client):
 
 
 @pytest.mark.django_db
-def test_web_profile_form_does_not_change_push_flag(client):
-    """Веб-форма не редактирует флаг: его выставляет приложение."""
+def test_web_profile_form_has_editable_push_checkbox(client):
+    """Галочка push-уведомлений редактируема и сохраняется формой профиля."""
     user = make_user("web-channel", "web-channel@example.com")
     client.force_login(user)
+    url = reverse("users:profile")
+    headers = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
+
+    form_html = client.get(url, **headers).content.decode("utf-8")
+    assert "Push-уведомления в Rustore" in form_html
+    assert "Получать уведомления в Mobilegateway." in form_html
+    assert 'name="fcm_notifications"' in form_html
 
     response = client.post(
-        reverse("users:profile"),
-        {"email_notifications": "on"},
-        HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        url,
+        {"email_notifications": "on", "fcm_notifications": "on"},
+        **headers,
     )
 
     user.refresh_from_db()
     assert response.json()["success"] is True
-    assert user.fcm_notifications is False
-    assert user.push_topic is None
+    assert user.fcm_notifications is True
 
 
 @pytest.mark.django_db

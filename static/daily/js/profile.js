@@ -14,7 +14,7 @@ function getCookie(name) {
     return cookieValue;
 }
 
-// Профиль: подключение push-канала, обратный отсчёт и сохранение изменений
+// Профиль: редактируемая галочка push-уведомлений и окно подключения
 document.addEventListener('DOMContentLoaded', function() {
     const profileModal = document.getElementById('editProfileModal');
     const profileFormContainer = document.getElementById('profile-form-container');
@@ -23,16 +23,16 @@ document.addEventListener('DOMContentLoaded', function() {
     const connectArtifacts = document.getElementById('push-connect-artifacts');
     const countdownLabel = document.getElementById('push-countdown');
     const connectStatus = document.getElementById('push-connect-status');
-    const restartTimerButton = document.getElementById('push-restart-timer');
 
     const profileModalInstance = profileModal ? bootstrap.Modal.getOrCreateInstance(profileModal) : null;
     const connectModalInstance = connectModal ? bootstrap.Modal.getOrCreateInstance(connectModal) : null;
 
     let pollTimer = null;
     let countdownTimer = null;
-    let secondsLeft = 60;
-    let waitSeconds = 60;
+    let waitSeconds = 180;
+    let connectionFinished = false;
     let skipProfileReload = false;
+    let pushCheckbox = null;
 
     function stopPolling() {
         if (pollTimer !== null) {
@@ -67,21 +67,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    function connectionBlock() {
-        return profileFormContainer
-            ? profileFormContainer.querySelector('#push-connection')
-            : null;
-    }
-
-    function setConnectionBlock(html) {
-        const block = connectionBlock();
-        if (block) {
-            block.outerHTML = html;
-        } else if (profileFormContainer) {
-            profileFormContainer.insertAdjacentHTML('beforeend', html);
-        }
-    }
-
     function notify(text, kind) {
         if (typeof window.showNotification === 'function') {
             window.showNotification(text, kind);
@@ -94,31 +79,49 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    // Окно подключения живёт 60 секунд; по окончании QR и ссылка остаются,
-    // пользователь может продлить отсчёт без ротации канала.
+    function finishConnection() {
+        connectionFinished = true;
+        stopPolling();
+        stopCountdown();
+        if (pushCheckbox) {
+            pushCheckbox.checked = true;
+        }
+        if (connectModalInstance) {
+            connectModalInstance.hide();
+        }
+        notify('Push-уведомления подключены', 'success');
+    }
+
+    function cancelConnection(message) {
+        connectionFinished = true;
+        stopPolling();
+        stopCountdown();
+        if (pushCheckbox) {
+            pushCheckbox.checked = false;
+        }
+        apiRequest('/users/api/v1/push-channel/disconnect/', { method: 'POST' })
+            .catch(() => {});
+        if (connectModalInstance) {
+            connectModalInstance.hide();
+        }
+        if (message) {
+            notify(message, 'error');
+        }
+    }
+
+    // Окно живёт 180 секунд; по истечении подключение отменяется полностью.
     function startCountdown() {
         stopCountdown();
-        secondsLeft = waitSeconds;
-        setCountdown(secondsLeft);
-        if (restartTimerButton) {
-            restartTimerButton.classList.add('d-none');
-        }
+        let left = waitSeconds;
+        setCountdown(left);
         if (connectStatus) {
             connectStatus.textContent = 'Отсканируйте QR-код или откройте ссылку в MobileGateway.';
         }
         countdownTimer = setInterval(function() {
-            secondsLeft -= 1;
-            setCountdown(Math.max(secondsLeft, 0));
-            if (secondsLeft <= 0) {
-                stopCountdown();
-                stopPolling();
-                if (connectStatus) {
-                    connectStatus.textContent =
-                        'Время вышло. Код остаётся действительным — нажмите «Продлить», чтобы обновить отсчёт.';
-                }
-                if (restartTimerButton) {
-                    restartTimerButton.classList.remove('d-none');
-                }
+            left -= 1;
+            setCountdown(Math.max(left, 0));
+            if (left <= 0) {
+                cancelConnection('Время вышло — подключение отменено.');
             }
         }, 1000);
     }
@@ -129,19 +132,58 @@ document.addEventListener('DOMContentLoaded', function() {
         pollTimer = setInterval(function() {
             apiRequest('/users/api/v1/push-channel/status/')
                 .then(data => {
-                    if (data.status !== 'connected') {
-                        return;
+                    if (data.status === 'connected') {
+                        finishConnection();
                     }
-                    stopPolling();
-                    stopCountdown();
-                    setConnectionBlock(data.html);
-                    if (connectModalInstance) {
-                        connectModalInstance.hide();
-                    }
-                    notify('Push-уведомления подключены', 'success');
                 })
                 .catch(() => {});
         }, 2500);
+    }
+
+    function handlePushToggle() {
+        if (!pushCheckbox) {
+            return;
+        }
+        if (pushCheckbox.checked) {
+            apiRequest('/users/api/v1/push-channel/connect/', { method: 'POST' })
+                .then(data => {
+                    waitSeconds = data.wait_seconds || 180;
+                    if (connectArtifacts) {
+                        connectArtifacts.innerHTML = data.artifacts_html;
+                    }
+                    connectionFinished = false;
+                    if (profileModalInstance) {
+                        profileModalInstance.hide();
+                    }
+                    if (connectModalInstance) {
+                        connectModalInstance.show();
+                    }
+                    startCountdown();
+                    startConnectPolling();
+                })
+                .catch(() => {
+                    pushCheckbox.checked = false;
+                    notify('Не удалось начать подключение', 'error');
+                });
+            return;
+        }
+
+        // Галочка была включена и пользователь снял её — отзываем контракт.
+        apiRequest('/users/api/v1/push-channel/disconnect/', { method: 'POST' })
+            .then(() => notify('Push-уведомления отключены', 'success'))
+            .catch(() => {
+                pushCheckbox.checked = true;
+                notify('Не удалось отключить канал', 'error');
+            });
+    }
+
+    function bindPushCheckbox() {
+        pushCheckbox = profileFormContainer
+            ? profileFormContainer.querySelector('[name=fcm_notifications]')
+            : null;
+        if (pushCheckbox) {
+            pushCheckbox.addEventListener('change', handlePushToggle);
+        }
     }
 
     // Загрузка формы профиля при открытии модального окна
@@ -174,6 +216,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 })
                 .then(html => {
                     profileFormContainer.innerHTML = html;
+                    bindPushCheckbox();
                 })
                 .catch(error => {
                     if (error.message === 'redirected') {
@@ -192,11 +235,14 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Возврат из окна подключения обратно в профиль
+    // Закрытие окна подключения: подтверждение уже было или подключение отменяется
     if (connectModal) {
         connectModal.addEventListener('hidden.bs.modal', function() {
             stopPolling();
             stopCountdown();
+            if (!connectionFinished) {
+                cancelConnection('Подключение отменено.');
+            }
             if (profileModalInstance) {
                 skipProfileReload = true;
                 profileModalInstance.show();
@@ -204,48 +250,7 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Кнопки в динамически загружаемой форме профиля
-    if (profileFormContainer) {
-        profileFormContainer.addEventListener('click', function(e) {
-            const connectButton = e.target.closest('[data-push-connect]');
-            if (connectButton) {
-                e.preventDefault();
-                connectButton.disabled = true;
-                apiRequest('/users/api/v1/push-channel/connect/', { method: 'POST' })
-                    .then(data => {
-                        waitSeconds = data.wait_seconds || 60;
-                        if (connectArtifacts) {
-                            connectArtifacts.innerHTML = data.artifacts_html;
-                        }
-                        setConnectionBlock(data.html);
-                        if (profileModalInstance) {
-                            profileModalInstance.hide();
-                        }
-                        if (connectModalInstance) {
-                            connectModalInstance.show();
-                        }
-                        startCountdown();
-                        startConnectPolling();
-                    })
-                    .catch(() => notify('Не удалось начать подключение', 'error'))
-                    .finally(() => { connectButton.disabled = false; });
-                return;
-            }
-
-            const disconnectButton = e.target.closest('[data-push-disconnect]');
-            if (disconnectButton) {
-                e.preventDefault();
-                apiRequest('/users/api/v1/push-channel/disconnect/', { method: 'POST' })
-                    .then(data => {
-                        setConnectionBlock(data.html);
-                        notify('Push-уведомления отключены', 'success');
-                    })
-                    .catch(() => notify('Не удалось отключить канал', 'error'));
-            }
-        });
-    }
-
-    // Копирование ссылки и продление отсчёта внутри окна подключения
+    // Копирование ссылки внутри окна подключения
     if (connectArtifacts) {
         connectArtifacts.addEventListener('click', function(e) {
             const copyButton = e.target.closest('[data-push-copy-share]');
@@ -259,13 +264,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     copyButton.textContent = 'Скопировано';
                 }).catch(() => {});
             }
-        });
-    }
-
-    if (restartTimerButton) {
-        restartTimerButton.addEventListener('click', function() {
-            startCountdown();
-            startConnectPolling();
         });
     }
 

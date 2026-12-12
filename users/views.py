@@ -30,11 +30,9 @@ from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivati
 from .models import CustomUser
 from .push_channel import (
     SENDER_NAME,
-    STATUS_OFF,
     WAIT_SECONDS,
     channel_status,
     confirm_channel,
-    connection_methods,
     decode_link_payload,
     disable_channel,
     generate_channel,
@@ -64,25 +62,6 @@ from .throttles import PushChannelConfirmThrottle
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
-
-
-def push_connection_context(user) -> dict:
-    """Формирует контекст блока подключения для шаблона профиля."""
-    status = channel_status(user)
-    return {
-        "push_status": status,
-        "push_methods": connection_methods(user) if status != STATUS_OFF else [],
-        "push_wait_seconds": WAIT_SECONDS,
-    }
-
-
-def render_push_connection(request, user) -> str:
-    """Возвращает HTML блока подключения для AJAX-ответов профиля."""
-    return render_to_string(
-        "users/partials/push_connection.html",
-        push_connection_context(user),
-        request=request,
-    )
 
 
 def render_push_connect_artifacts(request, user) -> str:
@@ -195,12 +174,6 @@ class UserProfileUpdateView(LoginRequiredMixin, UpdateView):
 
     def get_object(self, queryset=None):
         return self.request.user
-
-    def get_context_data(self, **kwargs):
-        """Добавляет состояние push-канала и способы подключения в форму."""
-        context = super().get_context_data(**kwargs)
-        context.update(push_connection_context(self.request.user))
-        return context
 
     def get(self, request, *args, **kwargs):
         if request.headers.get("x-requested-with") != "XMLHttpRequest":
@@ -449,7 +422,7 @@ class PushChannelConfirmAPIView(APIView):
     summary="Начать подключение push-канала",
     description=(
         "Готовит секретный канал и возвращает доступные способы подключения: "
-        "QR-код и ссылку. Окно ожидания в интерфейсе — 60 секунд."
+        "QR-код и ссылку. Окно ожидания в интерфейсе — 180 секунд."
     ),
     request=None,
     responses={
@@ -457,7 +430,6 @@ class PushChannelConfirmAPIView(APIView):
             name="PushChannelConnectResponse",
             fields={
                 "status": serializers.CharField(),
-                "html": serializers.CharField(),
                 "artifacts_html": serializers.CharField(),
                 "wait_seconds": serializers.IntegerField(),
             },
@@ -478,7 +450,6 @@ class PushChannelConnectAPIView(APIView):
         return Response(
             {
                 "status": channel_status(request.user),
-                "html": render_push_connection(request, request.user),
                 "artifacts_html": render_push_connect_artifacts(request, request.user),
                 "wait_seconds": WAIT_SECONDS,
             },
@@ -492,7 +463,7 @@ class PushChannelConnectAPIView(APIView):
     responses={
         200: inline_serializer(
             name="PushChannelStatusResponse",
-            fields={"status": serializers.CharField(), "html": serializers.CharField()},
+            fields={"status": serializers.CharField()},
         )
     },
     tags=["Уведомления"],
@@ -504,13 +475,9 @@ class PushChannelStatusAPIView(APIView):
     authentication_classes = (JWTAuthentication, SessionAuthentication)
 
     def get(self, request, *_, **__):
-        """Возвращает текущее состояние канала и свежий HTML блока."""
+        """Возвращает текущее состояние канала."""
         return Response(
-            {
-                "status": channel_status(request.user),
-                "html": render_push_connection(request, request.user),
-            },
-            status=status.HTTP_200_OK,
+            {"status": channel_status(request.user)}, status=status.HTTP_200_OK
         )
 
 
@@ -524,7 +491,7 @@ class PushChannelStatusAPIView(APIView):
     responses={
         200: inline_serializer(
             name="PushChannelDisconnectResponse",
-            fields={"status": serializers.CharField(), "html": serializers.CharField()},
+            fields={"status": serializers.CharField()},
         )
     },
     tags=["Уведомления"],
@@ -539,11 +506,7 @@ class PushChannelDisconnectAPIView(APIView):
         """Отключает канал и возвращает новое состояние."""
         disable_channel(request.user)
         return Response(
-            {
-                "status": channel_status(request.user),
-                "html": render_push_connection(request, request.user),
-            },
-            status=status.HTTP_200_OK,
+            {"status": channel_status(request.user)}, status=status.HTTP_200_OK
         )
 
 
