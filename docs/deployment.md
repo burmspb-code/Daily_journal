@@ -42,7 +42,7 @@
   ```bash
   docker compose -f docker-compose.prod.yml exec -T web python manage.py shell -c "from django_celery_beat.models import PeriodicTask; print(PeriodicTask.objects.filter(task='daily.tasks.sync_rustore_subscriptions').count())"
   ```
-- В веб-профиле галочка read-only: пользователь нажимает «Подключиться по QR-коду» или «Подключиться по ссылке». Сервер готовит канал через `POST /users/api/v1/push-channel/connect/`, браузер опрашивает `GET /users/api/v1/push-channel/status/` каждые 2,5 с до 60 с и сам обновляет галочку после `confirm`. Явное отключение — `POST /users/api/v1/push-channel/disconnect/` (код очищается, уходит `channel_disabled`); следующее подключение ротирует канал.
+- В веб-профиле галочка read-only: пользователь нажимает одну кнопку «Подключить». Сервер готовит канал через `POST /users/api/v1/push-channel/connect/` и возвращает QR-код и ссылку для отдельного окна с отсчётом 60 → 0 секунд; браузер опрашивает `GET /users/api/v1/push-channel/status/` каждые 2,5 с, после `confirm` окно закрывается и галочка выставляется сама. Явное отключение — `POST /users/api/v1/push-channel/disconnect/` (код очищается, уходит `channel_disabled`); следующее подключение ротирует канал.
 - QR доступен по `GET /users/push-channel/qr/` (PNG для владельца, `Cache-Control: no-store`), ссылка — `GET /users/push-channel/link/?d=<base64url конверта>`. 60 секунд относятся только к ожиданию интерфейса: код не истекает до отключения.
 - Confirm-эндпоинт публичный, секрет — код, лимит 10 запросов/час на IP. После успешного confirm сервер выставляет `fcm_notifications=True` и `push_confirmed_at`.
 - Smoke-проверка перед проверкой бэкенда: консоль RuStore → проект → вкладка «Тестовые уведомления» → вставить push-токен устройства и отправить тестовый пуш.

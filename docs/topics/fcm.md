@@ -26,7 +26,7 @@ created: 2026-12-10
 - Реализована **финальная** схема подключения кнопками (QR и ссылка) по `docs/fcm-plan.md` (разделы 13–14):
   - поля `push_topic`, `push_activation_code`, `push_confirmed_at` в `CustomUser` (`users/0009`);
   - `users/push_channel.py` — генерация, confirm, ротация, отключение, QR-конверт и PNG, два способа подключения;
-  - галочка в веб-профиле read-only, выставляется сервером после confirm от MobileGateway; кнопки «по QR» и «по ссылке»;
+  - галочка в веб-профиле read-only, выставляется сервером после confirm от MobileGateway; одна кнопка «Подключить» открывает окно с QR и ссылкой и обратным отсчётом 60 секунд;
   - API: `confirm/` (AllowAny, без JWT, 10 запросов/час на IP), `connect/`, `status/` (опрос каждые 2,5 с до 60 с), `disconnect/`; QR и ссылка — web view;
   - публикация только в секретный топик, data-only `channel_disabled`, повторная проверка флага перед отправкой;
   - удалены `RustoreDevice`, token API, подписные/реконсиляционные задачи и env (`users/0009`, `daily/0020`).
@@ -39,12 +39,12 @@ created: 2026-12-10
 
 ## Следующий шаг
 
-Деплой на VPS по `docs/deployment.md` и smoke-проверка интеграции по `docs/mobilegateway.md`: кнопка подключения → QR/ссылка → confirm → галочка сама → пуш → «Отключить» → новый канал при повторном подключении.
+Деплой на VPS по `docs/deployment.md` и smoke-проверка интеграции по `docs/mobilegateway.md`: «Подключить» → окно с QR и ссылкой и отсчётом 60 секунд → confirm → окно закрылось, галочка сама → пуш → «Отключить» → новый канал при повторном подключении.
 
 ## Файлы
 
 - `docs/fcm-plan.md` (план), `docs/mobilegateway.md` (инструкция), `docs/decisions.md`, `docs/deployment.md`, `docs/INDEX.md`
-- Код: `config/settings.py`, `config/test_settings.py`, `.env.sample`, `pyproject.toml`, `users/models.py`, `users/views.py`, `users/serializers.py`, `users/urls.py`, `users/admin.py`, `users/forms.py`, `users/tests.py`, `users/rustore_topics.py`, `users/push_channel.py`, `users/throttles.py`, `users/exceptions.py`, `users/migrations/0009`, `daily/services.py`, `daily/tasks.py`, `daily/tests.py`, `daily/migrations/0020`, `tests/factories.py`, `static/daily/js/profile.js`, `users/templates/users/partials/profile_form.html`, `users/templates/users/partials/push_connection.html`, `users/templates/users/push_channel_link.html`
+- Код: `config/settings.py`, `config/test_settings.py`, `.env.sample`, `pyproject.toml`, `users/models.py`, `users/views.py`, `users/serializers.py`, `users/urls.py`, `users/admin.py`, `users/forms.py`, `users/tests.py`, `users/rustore_topics.py`, `users/push_channel.py`, `users/throttles.py`, `users/exceptions.py`, `users/migrations/0009`, `daily/services.py`, `daily/tasks.py`, `daily/tests.py`, `daily/migrations/0020`, `tests/factories.py`, `static/daily/js/profile.js`, `users/templates/users/partials/profile_form.html`, `users/templates/users/partials/push_connection.html`, `users/templates/users/partials/push_connect_artifacts.html`, `users/templates/users/push_channel_link.html`, `users/templates/users/includes/modals.html`
 
 ## Затронутые темы
 

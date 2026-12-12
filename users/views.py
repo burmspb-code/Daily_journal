@@ -27,6 +27,7 @@ from .exceptions import InvalidActivationCode
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
 from .models import CustomUser
 from .push_channel import (
+    SENDER_NAME,
     STATUS_OFF,
     WAIT_SECONDS,
     channel_status,
@@ -78,6 +79,19 @@ def render_push_connection(request, user) -> str:
     return render_to_string(
         "users/partials/push_connection.html",
         push_connection_context(user),
+        request=request,
+    )
+
+
+def render_push_connect_artifacts(request, user) -> str:
+    """Возвращает HTML с QR-кодом и ссылкой для окна подключения."""
+    return render_to_string(
+        "users/partials/push_connect_artifacts.html",
+        {
+            "qr_url": reverse("users:push_channel_qr"),
+            "share_url": link_payload_url(qr_payload(user)),
+            "sender": SENDER_NAME,
+        },
         request=request,
     )
 
@@ -442,6 +456,8 @@ class PushChannelConfirmAPIView(APIView):
             fields={
                 "status": serializers.CharField(),
                 "html": serializers.CharField(),
+                "artifacts_html": serializers.CharField(),
+                "wait_seconds": serializers.IntegerField(),
             },
         )
     },
@@ -459,6 +475,8 @@ class PushChannelConnectAPIView(APIView):
             {
                 "status": channel_status(request.user),
                 "html": render_push_connection(request, request.user),
+                "artifacts_html": render_push_connect_artifacts(request, request.user),
+                "wait_seconds": WAIT_SECONDS,
             },
             status=status.HTTP_200_OK,
         )
