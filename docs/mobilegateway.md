@@ -130,12 +130,12 @@ RuStorePushClient.subscribeToTopic(newTopic)
 
 ## 6. Получение уведомлений
 
-Сервис, наследующий `RuStoreMessagingService`:
+Сервис, наследующий `RuStoreMessagingService`. Канал определяется **только** через `message.data["topic"]`: нативный Kotlin SDK отдаёт поле `from`, но Flutter-плагин `flutter_rustore_push` его не пробрасывает, поэтому контракт не зависит от этого поля.
 
 ```kotlin
 class MessagingService : RuStoreMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        // 1. Определить канал по message.from (для топика — это имя топика)
+        // 1. Взять topic = message.data["topic"] и сверить со списком сохранённых каналов
         // 2. Обработать data-only служебные сообщения
         // 3. Для обычных пушей — добавить запись в список уведомлений
     }
@@ -167,7 +167,8 @@ class MessagingService : RuStoreMessagingService() {
     "task_id": "123",
     "type": "reminder",
     "deadline": "2026-12-12 14:30",
-    "is_late": "0"
+    "is_late": "0",
+    "topic": "dj-a3f9c1..."
   }
 }
 ```
@@ -176,12 +177,12 @@ class MessagingService : RuStoreMessagingService() {
 - Приложение должно добавить запись в **свой список уведомлений**, используя `task_id`, `deadline`, `is_late`.
 - Дедупликация: по `(topic, task_id, deadline)`.
 - Deep link не используется: тап открывает список уведомлений внутри MobileGateway.
-- Поле `message.from` для сообщений из топика содержит имя топика —使用它, чтобы отнести пуш к нужному аккаунту.
+- Поле `data["topic"]` содержит имя топика — по нему пуш относится к нужному аккаунту/каналу. Значение обязательно должно быть в списке сохранённых приложением каналов; сообщения с неизвестным `topic` игнорируются.
 
 ### Служебное сообщение
 
 ```json
-{"data": {"type": "channel_disabled", "v": "1"}}
+{"data": {"type": "channel_disabled", "v": "1", "topic": "dj-a3f9c1..."}}
 ```
 
 Секции `notification` нет, поэтому системный пуш **не показывается**, но `onMessageReceived` вызывается. Приложение должно:

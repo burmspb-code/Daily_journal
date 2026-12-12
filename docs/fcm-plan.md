@@ -22,6 +22,7 @@ Daily Journal не взаимодействует с мобильным прил
 - QR генерируется на сервере.
 - При снятии галочки — «полная отписка»: flag false + `channel_disabled` + отписка на клиенте; при повторном включении — новый QR и новая подписка.
 - Отдельной кнопки «отозвать доступ» нет: её роль выполняет повторное включение с ротацией.
+- Идентификатор канала передаётся в `data["topic"]` всех сообщений, включая служебные: Flutter-плагин не передаёт `RemoteMessage.from`, поэтому контракт не зависит от нативного поля.
 - Deep link не используется; тап по пушу открывает список уведомлений внутри MobileGateway.
 
 ## 2. Текущее состояние, которое нужно заменить
@@ -115,8 +116,8 @@ QR отдаётся отдельным web view (например, `GET /users/p
 
 Оставляем/переделываем:
 
-- `send_rustore_notification(attempt_id, push_topic, task_name, deadline, is_late, task_id)` — публикация через `users.rustore_topics.publish` с `notification`/`data`/`android.ttl`. **Перед публикацией перепроверять `attempt.task.owner.fcm_notifications`**: если флаг выключен, записать `failed` с текстом «Канал RuStore отключён пользователем» и не отправлять. Ретраи — только 429/5xx/сеть; 400/403 терминальные.
-- `send_push_channel_control(user_id, control_type)` — data-only publish в `user.push_topic` без секции `notification`. Тип `channel_disabled`; attempted не создаётся. Запускается из `disable_channel`.
+- `send_rustore_notification(attempt_id, push_topic, task_name, deadline, is_late, task_id)` — публикация через `users.rustore_topics.publish` с `notification`/`data`/`android.ttl`. В `data` обязательно добавляется `"topic": push_topic`: Flutter-плагин `flutter_rustore_push` не пробрасывает нативное поле `RemoteMessage.from`, поэтому маршрутизация канала на клиенте идёт только через `data["topic"]`. **Перед публикацией перепроверять `attempt.task.owner.fcm_notifications`**: если флаг выключен, записать `failed` с текстом «Канал RuStore отключён пользователем» и не отправлять. Ретраи — только 429/5xx/сеть; 400/403 терминальные.
+- `send_push_channel_control(user_id, control_type)` — data-only publish в `user.push_topic` без секции `notification`. В `data` обязательно передаётся `"topic": user.push_topic`, иначе приложение не сможет понять, какой канал отключать. Тип `channel_disabled`; attempted не создаётся. Запускается из `disable_channel`.
 
 Удаляем: `subscribe_rustore_topic`, `unsubscribe_rustore_token`, `sync_rustore_subscriptions`, `send_rustore_notification_to_tokens`.
 
