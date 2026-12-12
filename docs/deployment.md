@@ -38,6 +38,8 @@
   - `RUSTORE_SERVICE_TOKEN=...`
   - `RUSTORE_PUSH_TTL=1h` — время жизни пуша; без поля RuStore хранит сообщение до 4 недель.
   - `PUSH_CHANNEL_BASE_URL=https://194.58.223.7` — HTTPS-хост для endpoint в QR. Это `server_name` nginx и хост сертификата; домен `burm-server.com` в whitelist MobileGateway сейчас **не резолвится**, поэтому использовать его нельзя.
+  - `PUSH_CHANNEL_SIGNING_KEY` — приватный Ed25519-ключ в base64 PEM для подписи QR/ссылок. Секрет, только на сервере, в git не коммитится.
+  - `PUSH_CHANNEL_KEY_ID=mg1` — идентификатор ключа в поле `kid` конверта; публичный ключ с этим `kid` уже вшит в MobileGateway.
 - Миграции: `users/0009` (поля `push_topic`/`push_activation_code`/`push_confirmed_at`, удаление `RustoreDevice`, генерация каналов для существующих пользователей), `daily/0020` (удаление `PeriodicTask` реконсиляции). Расписание хранится в БД (`DatabaseScheduler`); проверить отсутствие старой задачи:
   ```bash
   docker compose -f docker-compose.prod.yml exec -T web python manage.py shell -c "from django_celery_beat.models import PeriodicTask; print(PeriodicTask.objects.filter(task='daily.tasks.sync_rustore_subscriptions').count())"

@@ -5,7 +5,11 @@
 в памяти, облегчённый хэшер паролей и синхронное выполнение Celery-задач.
 """
 
+import base64
 import os
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 # Значения по умолчанию задаются ДО импорта settings: в CI файла .env может
 # не быть, а settings.py в неотладочном режиме требует явный SECRET_KEY.
@@ -46,3 +50,13 @@ RUSTORE_PROJECT_ID = "test-project"
 RUSTORE_SERVICE_TOKEN = "test-service-token"  # noqa: S105 — тестовый мок, не секрет
 RUSTORE_PUSH_TTL = "1h"
 PUSH_CHANNEL_BASE_URL = "https://194.58.223.7"
+
+_TEST_KEY = Ed25519PrivateKey.generate()
+PUSH_CHANNEL_SIGNING_KEY = base64.b64encode(
+    _TEST_KEY.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+).decode("ascii")
+PUSH_CHANNEL_KEY_ID = "test"

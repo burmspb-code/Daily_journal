@@ -11,12 +11,14 @@ import binascii
 import json
 import logging
 import secrets
-from base64 import urlsafe_b64decode, urlsafe_b64encode
+from base64 import b64decode, urlsafe_b64decode, urlsafe_b64encode
 from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urljoin
 
 import qrcode
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
@@ -60,6 +62,34 @@ def _validate_sender() -> None:
 
 
 _validate_sender()
+
+
+def _signing_key() -> Ed25519PrivateKey:
+    """Загружает приватный ключ подписи из настроек Django."""
+    encoded = getattr(settings, "PUSH_CHANNEL_SIGNING_KEY", "")
+    if not encoded:
+        raise RuntimeError("PUSH_CHANNEL_SIGNING_KEY не задан")
+    key = serialization.load_pem_private_key(b64decode(encoded), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise RuntimeError("PUSH_CHANNEL_SIGNING_KEY должен быть Ed25519")
+    return key
+
+
+def _canonical_envelope(envelope: dict) -> bytes:
+    """Возвращает канонический JSON конверта без поля sig."""
+    signed = {key: value for key, value in envelope.items() if key != "sig"}
+    return json.dumps(
+        signed, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+
+
+def _sign_envelope(envelope: dict) -> dict:
+    """Добавляет kid и подпись Ed25519 в конверт QR/ссылки."""
+    signed = dict(envelope)
+    signed["kid"] = getattr(settings, "PUSH_CHANNEL_KEY_ID", "mg1")
+    signature = _signing_key().sign(_canonical_envelope(signed))
+    signed["sig"] = urlsafe_b64encode(signature).decode("ascii").rstrip("=")
+    return signed
 
 
 def mask_secret(value: str | None) -> str:
@@ -214,7 +244,7 @@ def qr_payload(user: CustomUser) -> dict:
     _validate_sender()
     if not user.push_topic or not user.push_activation_code:
         raise ValueError("Push-канал пользователя не создан")
-    return {
+    return _sign_envelope({
         "v": QR_VERSION,
         "action": QR_ACTION,
         "endpoint": _confirm_endpoint(),
@@ -227,7 +257,7 @@ def qr_payload(user: CustomUser) -> dict:
             "wait_until": (timezone.now() + timedelta(seconds=WAIT_SECONDS)).isoformat(),
             "poll_interval_ms": POLL_INTERVAL_MS,
         },
-    }
+    })
 
 
 def _encoded_payload(payload: dict) -> str:
