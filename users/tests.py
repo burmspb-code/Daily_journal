@@ -5,10 +5,14 @@
 """
 
 import json
+from base64 import b64decode, urlsafe_b64decode
 from datetime import timedelta
 from unittest import mock
 
 import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
@@ -639,8 +643,40 @@ def test_qr_payload_and_png():
     )
     assert payload["payload"]["poll_interval_ms"] == 2500
     assert "wait_until" in payload["payload"]
+    assert payload["kid"] == "test"
+    assert payload["sig"]
     assert user.push_topic not in json.dumps(payload)
     assert qr_png(payload).getvalue().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+@pytest.mark.django_db
+def test_qr_envelope_signature_is_verifiable():
+    """Подпись Ed25519 проверяется и ломается при изменении конверта."""
+    user = enable_push(make_user("sign-owner", "sign-owner@example.com"))
+    payload = qr_payload(user)
+    signature = urlsafe_b64decode(payload["sig"] + "=" * (-len(payload["sig"]) % 4))
+
+    key = serialization.load_pem_private_key(
+        b64decode(settings.PUSH_CHANNEL_SIGNING_KEY), password=None
+    )
+    canonical = json.dumps(
+        {key: value for key, value in payload.items() if key != "sig"},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    key.public_key().verify(signature, canonical)
+
+    changed = dict(payload)
+    changed["action"] = "other_action"
+    changed_canonical = json.dumps(
+        {key: value for key, value in changed.items() if key != "sig"},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    with pytest.raises(InvalidSignature):
+        key.public_key().verify(signature, changed_canonical)
 
 
 @pytest.mark.django_db
@@ -775,6 +811,8 @@ def test_link_payload_roundtrip_and_page(client):
     assert payload["action"] == "push_channel_confirm"
     assert payload["payload"]["code"] == user.push_activation_code
     assert payload["payload"]["sender"] == "Daily Journal"
+    assert payload["kid"] == "test"
+    assert payload["sig"]
 
     response = client.get(url)
     assert response.status_code == 200

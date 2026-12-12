@@ -57,6 +57,11 @@ RUSTORE_PUSH_TTL = os.getenv("RUSTORE_PUSH_TTL", "1h")
 PUSH_CHANNEL_BASE_URL = os.getenv(
     "PUSH_CHANNEL_BASE_URL", "https://194.58.223.7"
 ).strip().rstrip("/")
+PUSH_CHANNEL_SIGNING_KEY = os.getenv("PUSH_CHANNEL_SIGNING_KEY", "").strip()
+"""Base64 PEM приватного Ed25519-ключа для подписи QR-конвертов."""
+
+PUSH_CHANNEL_KEY_ID = os.getenv("PUSH_CHANNEL_KEY_ID", "mg1").strip()
+"""Идентификатор ключа, попадающий в поле kid конверта."""
 
 # Список хостов задаётся через .env, например:
 # ALLOWED_HOSTS=localhost,127.0.0.1,example.com
