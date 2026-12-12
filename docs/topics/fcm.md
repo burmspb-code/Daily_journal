@@ -23,12 +23,14 @@ created: 2026-12-10
 
 ## Сделано
 
-- Реализована **промежуточная** схема с серверной подпиской токенов: `RustoreDevice`, `users/rustore_topics.py`, `POST/DELETE /users/api/v1/fcm-token/`, Celery-задачи подписки/реконсиляции, канал `rustore`, tasks `send_rustore_notification*`.
-- Подготовлены документы для перехода к финальной схеме:
-  - `docs/fcm-plan.md` — подробный план реализации QR-активации;
-  - `docs/mobilegateway.md` — подробная инструкция для разработчика отдельного приложения MobileGateway;
-  - `docs/decisions.md`, `docs/deployment.md`, `docs/INDEX.md` — обновлены.
-- Проверки промежуточного кода: `ruff check .`, 97 тестов, `makemigrations --check`, `manage.py check`, `spectacular --validate` — зелёные.
+- Реализована **финальная** схема QR-активации по `docs/fcm-plan.md`:
+  - поля `push_topic`, `push_activation_code`, `push_confirmed_at` в `CustomUser` (`users/0009`);
+  - `users/push_channel.py` — генерация, confirm, ротация, отключение, QR-конверт и PNG; общая логика галочки для веб-формы и `/me/`;
+  - `POST /users/api/v1/push-channel/confirm/` (AllowAny, без JWT, 10 запросов/час на IP) и `GET /users/push-channel/qr/` (PNG, no-store);
+  - публикация только в секретный топик, data-only `channel_disabled`, повторная проверка флага перед отправкой;
+  - удалены `RustoreDevice`, token API, подписные/реконсиляционные задачи и env (`users/0009`, `daily/0020`).
+- Документация обновлена: `docs/fcm-plan.md`, `docs/mobilegateway.md`, `docs/decisions.md`, `docs/deployment.md`, `docs/INDEX.md`.
+- Проверки: `ruff check .`, `poetry run pytest -q` (101 passed), `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate` — зелёные.
 
 ## Блокировка
 
@@ -36,12 +38,12 @@ created: 2026-12-10
 
 ## Следующий шаг
 
-В новой сессии реализовать `docs/fcm-plan.md`: добавить `push_topic`/код/подтверждение, QR и confirm-эндпоинт, удалить token-слой, переписать задачу отправки и тесты; затем деплой и smoke-проверка по `docs/mobilegateway.md`.
+Деплой на VPS по `docs/deployment.md` и smoke-проверка интеграции по `docs/mobilegateway.md`: QR → confirm → подписка → пуш → `channel_disabled` → ротация при повторном включении.
 
 ## Файлы
 
 - `docs/fcm-plan.md` (план), `docs/mobilegateway.md` (инструкция), `docs/decisions.md`, `docs/deployment.md`, `docs/INDEX.md`
-- Промежуточный код: `config/settings.py`, `config/test_settings.py`, `.env.sample`, `users/models.py`, `users/views.py`, `users/tests.py`, `users/rustore_topics.py`, `users/migrations/0007`, `users/migrations/0008`, `daily/models.py`, `daily/services.py`, `daily/tasks.py`, `daily/tests.py`, `daily/migrations/0018`, `daily/migrations/0019`, `tests/factories.py`
+- Код: `config/settings.py`, `config/test_settings.py`, `.env.sample`, `pyproject.toml`, `users/models.py`, `users/views.py`, `users/serializers.py`, `users/urls.py`, `users/admin.py`, `users/forms.py`, `users/tests.py`, `users/rustore_topics.py`, `users/push_channel.py`, `users/throttles.py`, `users/exceptions.py`, `users/migrations/0009`, `daily/services.py`, `daily/tasks.py`, `daily/tests.py`, `daily/migrations/0020`, `tests/factories.py`, `users/templates/users/partials/profile_form.html`
 
 ## Затронутые темы
 

@@ -52,15 +52,11 @@ RUSTORE_SERVICE_TOKEN = os.getenv("RUSTORE_SERVICE_TOKEN")
 # Время жизни пуша: по умолчанию RuStore хранит сообщение 4 недели, что
 # недопустимо для напоминаний — просроченный пуш может прийти через месяц.
 RUSTORE_PUSH_TTL = os.getenv("RUSTORE_PUSH_TTL", "1h")
-# Способ доставки: topic — одна публикация на топик пользователя (по умолчанию),
-# token — резервный режим с прямым POST на каждый push-токен (старый вариант).
-RUSTORE_DELIVERY_MODE = os.getenv("RUSTORE_DELIVERY_MODE", "topic").strip().lower()
-# Ежедневная реконсиляция подписок: повторная подписка активных токенов
-# выявляет невалидные токены, потому что publish по топику не возвращает
-# ошибок по конкретным устройствам.
-RUSTORE_RECONCILE_ENABLED = os.getenv(
-    "RUSTORE_RECONCILE_ENABLED", "True"
-).strip().lower() in ("1", "true", "yes", "on")
+# Базовый адрес для endpoint подтверждения канала в QR-коде. Хост обязан
+# входить в whitelist MobileGateway; схема только HTTPS.
+PUSH_CHANNEL_BASE_URL = os.getenv(
+    "PUSH_CHANNEL_BASE_URL", "https://burm-server.com"
+).strip().rstrip("/")
 
 # Список хостов задаётся через .env, например:
 # ALLOWED_HOSTS=localhost,127.0.0.1,example.com

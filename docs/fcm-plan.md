@@ -1,6 +1,6 @@
 # План перехода на QR-активацию канала RuStore (MobileGateway)
 
-Статус: **план**, реализация выполняется в отдельной сессии.
+Статус: **реализовано 12.12.2026** (серверная часть). Ниже — исходный план; фактические отличия перечислены в конце документа. Следующий шаг — деплой и smoke-проверка по `docs/mobilegateway.md`.
 
 ## 1. Итоговая архитектура
 
@@ -188,3 +188,15 @@ QR отдаётся отдельным web view (например, `GET /users/p
 - `sender` и топики уникальны между серверными приложениями; префикс топика `dj_`.
 - S2S-токен не попадает в QR, логи и мобильное приложение.
 - TTL 1 час, JWT для confirm не нужен, ошибки 400/429/5xx обрабатываются как согласовано, deep link не используется.
+
+## 13. Фактическая реализация (12.12.2026)
+
+- Добавлены поля `CustomUser.push_topic`, `push_activation_code`, `push_confirmed_at`; модель `RustoreDevice` удалена (`users/0009`). Существующим пользователям с включённой галочкой каналы созданы data-миграцией.
+- Удалены token API, подписные/реконсиляционные Celery-задачи, env `RUSTORE_DELIVERY_MODE`/`RUSTORE_RECONCILE_ENABLED` и `PeriodicTask` (`daily/0020`).
+- `users/push_channel.py`: генерация, confirm, ротация, отключение, QR-конверт и PNG; общая для веб-формы и `/me/` функция `apply_notifications_change`.
+- `POST /users/api/v1/push-channel/confirm/` — `AllowAny`, без JWT, лимит 10 запросов/час на IP (`users/throttles.py`). Код отключённого канала тоже отклоняется.
+- `GET /users/push-channel/qr/` — PNG только для авторизованного владельца с включённой галочкой, заголовок `Cache-Control: no-store`; в веб-профиле QR показывается под чекбоксом.
+- Отличие от плана: `send_push_channel_control(user_id, control_type, push_topic=None)` принимает топик явно. Иначе отложенный `on_commit`-колбэк мог бы отправить `channel_disabled` в уже ротированный топик.
+- Endpoint в QR строится из `PUSH_CHANNEL_BASE_URL` (по умолчанию `https://burm-server.com`), что гарантирует HTTPS и разрешённый хост.
+- Зависимость `qrcode` добавлена в `pyproject.toml` и lock-файл.
+- Проверки: `ruff check .`, `poetry run pytest -q` (101 passed), `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate` — зелёные. AST-аудит docstrings новых функций/классов — без пропусков.

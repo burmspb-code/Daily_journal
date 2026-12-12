@@ -155,7 +155,8 @@ class UserProfileForm(forms.ModelForm):
 
         self.fields["phone_number"].widget.attrs.update({"autocomplete": "tel"})
         self.fields["fcm_notifications"].help_text = (
-            "Пуши приходят в мобильное приложение; токен устройства регистрируется самим приложением."
+            "Пуши приходят в приложение MobileGateway. После включения отсканируйте "
+            "QR-код в профиле — он создаст секретный канал уведомлений."
         )
 
         # Если у пользователя нет tg_chat_id, отключаем чекбокс telegram_notifications

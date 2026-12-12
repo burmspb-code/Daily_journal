@@ -1,9 +1,9 @@
-"""Вспомогательные функции для работы с RuStore Topics API.
+"""Вспомогательные функции публикации в RuStore Topics API.
 
-Модуль не знает о моделях Django: он только формирует запросы к
+Модуль не знает о моделях Django: он только формирует запрос к
 ``vkpns-topics.rustore.ru`` и возвращает статус вместе с разобранным телом
-ответа. Все решения о деактивации токенов и ретраях принимают вызывающие
-Celery-задачи из `daily.tasks`.
+ответа. Подписками на топики занимается мобильное приложение MobileGateway,
+поэтому серверу нужна только операция ``publish``.
 """
 
 import logging
@@ -18,13 +18,8 @@ TOPIC_BASE_URL = "https://vkpns-topics.rustore.ru/v1/projects/{project_id}/topic
 REQUEST_TIMEOUT = 15
 
 
-def topic_name(user_id: int) -> str:
-    """Возвращает детерминированное имя топика пользователя RuStore."""
-    return f"user-{user_id}"
-
-
 def _credentials() -> tuple[str, str]:
-    """Возвращает project_id и ss_token либо выбрасывает понятную ошибку конфигурации."""
+    """Возвращает project_id и S2S-токен либо ошибку конфигурации."""
     project_id = settings.RUSTORE_PROJECT_ID
     service_token = settings.RUSTORE_SERVICE_TOKEN
     if not project_id or not service_token:
@@ -34,21 +29,21 @@ def _credentials() -> tuple[str, str]:
     return project_id, service_token
 
 
-def _url(topic: str, action: str) -> str:
-    """Формирует URL для действия batch_subscribe/batch_unsubscribe/publish."""
+def _url(topic: str) -> str:
+    """Формирует URL публикации в топик RuStore."""
     project_id, _ = _credentials()
     base = TOPIC_BASE_URL.format(
         project_id=quote(str(project_id), safe=""),
         topic=quote(topic, safe=""),
     )
-    return f"{base}/{action}"
+    return f"{base}/publish"
 
 
-def _post(topic: str, action: str, payload: dict) -> dict:
-    """Выполняет POST в Topics API и возвращает статус и разобранное тело ответа."""
+def _post(topic: str, payload: dict) -> dict:
+    """Выполняет POST в Topics API и возвращает статус и тело ответа."""
     _, service_token = _credentials()
     response = requests.post(
-        _url(topic, action),
+        _url(topic),
         json=payload,
         headers={
             "Authorization": f"Bearer {service_token}",
@@ -69,20 +64,6 @@ def _post(topic: str, action: str, payload: dict) -> dict:
     }
 
 
-def subscribe(topic: str, tokens: list[str]) -> dict:
-    """Подписывает пачку push-токенов на топик; ничего не делает для пустого списка."""
-    if not tokens:
-        return {"status_code": 200, "body": {"message": "no tokens"}, "text": ""}
-    return _post(topic, "batch_subscribe", {"push_tokens": list(tokens)})
-
-
-def unsubscribe(topic: str, tokens: list[str]) -> dict:
-    """Отписывает пачку push-токенов от топика."""
-    if not tokens:
-        return {"status_code": 200, "body": {"message": "no tokens"}, "text": ""}
-    return _post(topic, "batch_unsubscribe", {"push_tokens": list(tokens)})
-
-
 def publish(topic: str, message: dict) -> dict:
     """Публикует сообщение в топик пользователя RuStore."""
-    return _post(topic, "publish", {"message": message})
+    return _post(topic, {"message": message})

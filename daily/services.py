@@ -7,7 +7,6 @@
 import logging
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -16,11 +15,8 @@ from daily.models import Bookmark, NotificationAttempt, Task
 from daily.tasks import (
     send_email_notification,
     send_rustore_notification,
-    send_rustore_notification_to_tokens,
     send_telegram_notification,
 )
-from users import rustore_topics
-from users.models import RustoreDevice
 
 logger = logging.getLogger(__name__)
 
@@ -465,44 +461,23 @@ class ReminderNotificationService:
                     task_changed = True
 
             # --- RuStore Push ---
-            if task.owner.fcm_notifications:
-                active_devices = RustoreDevice.objects.filter(
-                    user=task.owner,
-                    is_active=True,
-                )
-                if settings.RUSTORE_DELIVERY_MODE == "token":
-                    tokens = list(active_devices.values_list("token", flat=True))
-                    if tokens:
-                        if self._enqueue_notification(
-                            task=task,
-                            channel=NotificationAttempt.CHANNEL_RUSTORE,
-                            celery_task=send_rustore_notification_to_tokens,
-                            delivery_kwargs={
-                                "tokens": tokens,
-                                "task_name": task.title,
-                                "deadline": deadline_str,
-                                "is_late": is_late,
-                                "task_id": task.id,
-                            },
-                            tasks_to_delay=tasks_to_delay,
-                        ):
-                            task_changed = True
-                elif active_devices.exists():
-                    # Одна публикация на пользователя независимо от числа устройств.
-                    if self._enqueue_notification(
-                        task=task,
-                        channel=NotificationAttempt.CHANNEL_RUSTORE,
-                        celery_task=send_rustore_notification,
-                        delivery_kwargs={
-                            "topic": rustore_topics.topic_name(task.owner_id),
-                            "task_name": task.title,
-                            "deadline": deadline_str,
-                            "is_late": is_late,
-                            "task_id": task.id,
-                        },
-                        tasks_to_delay=tasks_to_delay,
-                    ):
-                        task_changed = True
+            # Публикация идёт только в секретный топик пользователя. Токены
+            # устройств серверу неизвестны: подпиской занимается MobileGateway.
+            if task.owner.fcm_notifications and task.owner.push_topic:
+                if self._enqueue_notification(
+                    task=task,
+                    channel=NotificationAttempt.CHANNEL_RUSTORE,
+                    celery_task=send_rustore_notification,
+                    delivery_kwargs={
+                        "push_topic": task.owner.push_topic,
+                        "task_name": task.title,
+                        "deadline": deadline_str,
+                        "is_late": is_late,
+                        "task_id": task.id,
+                    },
+                    tasks_to_delay=tasks_to_delay,
+                ):
+                    task_changed = True
 
             # --- Перевод статуса ---
             # Статус IN_PROGRESS ставится независимо от наличия включённых
