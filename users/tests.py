@@ -630,12 +630,12 @@ def test_qr_payload_and_png():
 
     assert payload["v"] == 1
     assert payload["action"] == "push_channel_confirm"
-    assert payload["endpoint"] == "https://burm-server.com/users/api/v1/push-channel/confirm/"
+    assert payload["endpoint"] == "https://194.58.223.7/users/api/v1/push-channel/confirm/"
     assert payload["payload"]["code"] == user.push_activation_code
     assert payload["payload"]["sender"] == "Daily Journal"
     assert payload["payload"]["expires_at"] is None
     assert payload["payload"]["wait_endpoint"] == (
-        "https://burm-server.com/users/api/v1/push-channel/status/"
+        "https://194.58.223.7/users/api/v1/push-channel/status/"
     )
     assert payload["payload"]["poll_interval_ms"] == 2500
     assert "wait_until" in payload["payload"]
@@ -704,7 +704,7 @@ def test_connect_endpoint_returns_pending_and_modal_artifacts():
     assert data["wait_seconds"] == 180
     assert "html" not in data
     assert 'src="/users/push-channel/qr/"' in data["artifacts_html"]
-    assert "burm-server.com" in data["artifacts_html"]
+    assert "194.58.223.7" in data["artifacts_html"]
     assert "push-share-url" in data["artifacts_html"]
     user.refresh_from_db()
     assert user.push_topic is not None

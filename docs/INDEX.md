@@ -10,7 +10,7 @@
 - Ответы пользователю — на русском языке.
 - VPS: `root@194.58.223.7 -p 2222`, проект в `/opt/daily_journal`. Алиас `mib` — другой хост.
 - Python 3.14 и `requires-python = ">=3.14,<3.15"` — корректны, менять не нужно.
-- QR push-канала: endpoint только HTTPS с хоста из whitelist MobileGateway (`194.58.223.7`, `burm-server.com`), базовый адрес задаётся `PUSH_CHANNEL_BASE_URL`. Новый хост сначала добавляется в whitelist приложения.
+- QR push-канала: endpoint только HTTPS с хоста из whitelist MobileGateway. Рабочий хост — `194.58.223.7` (`server_name` nginx и сертификат); `burm-server.com` в whitelist есть, но не резолвится. Базовый адрес задаётся `PUSH_CHANNEL_BASE_URL`. Новый хост сначала добавляется в whitelist приложения.
 - Не предлагать автоматическую очистку данных пользователя; решение по лимитам задач и закладок остаётся за ним.
 
 ## Карта документации
