@@ -186,17 +186,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     .catch(() => notify('Не удалось отключить канал', 'error'));
                 return;
             }
-
-            const copyButton = e.target.closest('[data-push-copy-link]');
-            if (copyButton) {
-                e.preventDefault();
-                const link = copyButton.dataset.link;
-                if (navigator.clipboard && link) {
-                    navigator.clipboard.writeText(link).then(() => {
-                        copyButton.textContent = 'Скопировано';
-                    }).catch(() => {});
-                }
-            }
         });
     }
 
