@@ -140,6 +140,21 @@ class RustoreDevice(models.Model):
         verbose_name="Активен",
         help_text="Неактивные токены не участвуют в рассылке",
     )
+    is_subscribed = models.BooleanField(
+        default=False,
+        verbose_name="Подписан на топик",
+        help_text="Токен успешно подписан на топик пользователя RuStore",
+    )
+    subscription_error = models.TextField(
+        blank=True,
+        verbose_name="Ошибка подписки",
+        help_text="Последняя ошибка ответа batch_subscribe/batch_unsubscribe",
+    )
+    synced_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Время синхронизации подписки",
+    )
     created_at = models.DateTimeField(
         auto_now_add=True,
         verbose_name="Время регистрации",

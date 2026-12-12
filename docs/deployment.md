@@ -25,15 +25,24 @@
 
 ## Push-уведомления через RuStore
 
-- Канал `rustore` использует FCM-совместимый API `vkpns.rustore.ru`; новой зависимости нет, запросы идут через `requests` (HTTPS 443).
+> Внимание: ниже описана **промежуточная** схема с серверной регистрацией токенов, которая сейчас лежит в коде. Финальная схема — QR-активация канала в MobileGateway; план перехода в `docs/fcm-plan.md`, контракт клиента — в `docs/mobilegateway.md`. После реализации этот раздел будет обновлён.
+
+- Канал `rustore` использует **Topics API** `vkpns-topics.rustore.ru`: один топик на пользователя `user-<user_id>`, одна публикация на напоминание независимо от числа устройств. Резервный режим `RUSTORE_DELIVERY_MODE=token` возвращает прежнюю отправку по каждому токену через `vkpns.rustore.ru`.
+- Новых зависимостей нет, запросы идут через `requests` (HTTPS 443).
 - В консоли RuStore: **Инструменты → push-уведомления → Проекты**; оттуда берутся `RUSTORE_PROJECT_ID` (ID проекта) и `RUSTORE_SERVICE_TOKEN` (S2S-токен, до 5 токенов на проект).
 - Переменные задаются в `/opt/daily_journal/.env` (или через CI/CD), в git не коммитятся:
   - `RUSTORE_PROJECT_ID=...`
   - `RUSTORE_SERVICE_TOKEN=...`
-  - `RUSTORE_PUSH_TTL=1h` — время жизни недоставленного пуша; без поля RuStore хранит сообщение до 4 недель.
-- Мобильное приложение регистрирует push-токен через `POST /users/api/v1/fcm-token/` с JWT; у пользователя должен быть включён флаг `fcm_notifications` (`PATCH /users/api/v1/me/`).
+  - `RUSTORE_PUSH_TTL=1h` — время жизни пуша; без поля RuStore хранит сообщение до 4 недель.
+  - `RUSTORE_DELIVERY_MODE=topic` — доставка через топики; `token` — откат.
+  - `RUSTORE_RECONCILE_ENABLED=True` — ежедневная реконсиляция подписок.
+- Миграции: `users/0007`, `users/0008`, `daily/0018`, `daily/0019`. Последняя создаёт `PeriodicTask` «RuStore Push — реконсиляция подписок» в БД (используется `DatabaseScheduler`, статический `CELERY_BEAT_SCHEDULE` не сработает). Проверить:
+  ```bash
+  docker compose -f docker-compose.prod.yml exec -T web python manage.py shell -c "from django_celery_beat.models import PeriodicTask; print(PeriodicTask.objects.filter(task='daily.tasks.sync_rustore_subscriptions').values_list('name','enabled'))"
+  ```
+- Мобильное приложение регистрирует push-токен через `POST /users/api/v1/fcm-token/` с JWT и включает `fcm_notifications` через `PATCH /users/api/v1/me/`. Полный контракт — в `docs/mobilegateway.md`.
 - Smoke-проверка перед проверкой бэкенда: консоль RuStore → проект → вкладка «Тестовые уведомления» → вставить push-токен устройства и отправить тестовый пуш.
-- После деплоя: применить миграции, рестарт `web`/`celery`/`celery-beat`, дождаться напоминания и проверить в БД запись `NotificationAttempt(channel="rustore", status="sent")`. Ошибки 400/404 деактивируют соответствующий `RustoreDevice`; 429/5xx ретраятся Celery.
+- После деплоя: применить миграции, рестарт `web`/`celery`/`celery-beat`, дождаться напоминания и проверить в БД запись `NotificationAttempt(channel="rustore", status="sent")`. Поле `RustoreDevice.is_subscribed` должно быть `True`; при ошибках подписки смотри `subscription_error`. 429/5xx ретраятся Celery.
 
 ## Диагностика от 24.11.2026
 

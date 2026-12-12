@@ -480,25 +480,39 @@ def api_client_for(user):
     return client
 
 
+def rustore_topics_ok():
+    """Возвращает успешный мок ответа RuStore Topics API."""
+    response = mock.Mock(status_code=200, text="{}")
+    response.json.return_value = {"message": "success"}
+    return response
+
+
 @pytest.mark.django_db
-def test_fcm_token_post_registers_active_device():
-    """POST создаёт активное устройство для текущего пользователя."""
+@mock.patch("users.rustore_topics.requests.post")
+def test_fcm_token_post_registers_active_device(mock_post, django_capture_on_commit_callbacks):
+    """POST создаёт устройство и ставит подписку на топик в очередь."""
+    mock_post.return_value = rustore_topics_ok()
     user = make_user("push-owner", "push-owner@example.com")
 
-    response = api_client_for(user).post(
-        reverse("users:api_fcm_token"), {"token": "token-abc"}, format="json"
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client_for(user).post(
+            reverse("users:api_fcm_token"), {"token": "token-abc"}, format="json"
+        )
 
     assert response.status_code == 201
     assert response.json()["created"] is True
     device = RustoreDevice.objects.get(token="token-abc")
     assert device.user == user
     assert device.is_active is True
+    assert device.is_subscribed is True
+    mock_post.assert_called_once()
 
 
 @pytest.mark.django_db
-def test_fcm_token_post_reactivates_and_reassigns_existing_token():
+@mock.patch("users.rustore_topics.requests.post")
+def test_fcm_token_post_reactivates_and_reassigns_existing_token(mock_post):
     """Повторная регистрация возвращает 200 и перепривязывает токен."""
+    mock_post.return_value = rustore_topics_ok()
     owner = make_user("old-owner", "old-owner@example.com")
     device = RustoreDevice.objects.create(user=owner, token="token-shared", is_active=False)
     new_owner = make_user("new-owner", "new-owner@example.com")
@@ -514,8 +528,10 @@ def test_fcm_token_post_reactivates_and_reassigns_existing_token():
 
 
 @pytest.mark.django_db
-def test_fcm_token_delete_deactivates_only_own_token():
+@mock.patch("users.rustore_topics.requests.post")
+def test_fcm_token_delete_deactivates_only_own_token(mock_post):
     """DELETE деактивирует только токен текущего пользователя."""
+    mock_post.return_value = rustore_topics_ok()
     user = make_user("deleter", "deleter@example.com")
     other = make_user("keeper", "keeper@example.com")
     own = RustoreDevice.objects.create(user=user, token="token-own")

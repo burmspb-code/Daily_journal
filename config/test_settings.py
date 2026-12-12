@@ -45,3 +45,5 @@ EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 RUSTORE_PROJECT_ID = "test-project"
 RUSTORE_SERVICE_TOKEN = "test-service-token"  # noqa: S105 — тестовый мок, не секрет
 RUSTORE_PUSH_TTL = "1h"
+RUSTORE_DELIVERY_MODE = "topic"
+RUSTORE_RECONCILE_ENABLED = True

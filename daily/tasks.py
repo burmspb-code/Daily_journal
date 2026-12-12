@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from daily.exceptions import RETRYABLE_STATUS_CODES, NotificationError
 from daily.models import NotificationAttempt
+from users import rustore_topics
 from users.models import RustoreDevice
 
 logger = logging.getLogger(__name__)
@@ -294,8 +295,257 @@ def send_telegram_notification(self, attempt_id: int, chat_id: str,
         logger.info(f"✅ Telegram отправлен: {task_name} → {chat_id}")
 
 
+def _rustore_message(task_name: str, deadline: str, is_late: bool, task_id: int | None) -> dict:
+    """Формирует тело сообщения RuStore для напоминания о задаче."""
+    title = (
+        "Пропущенное напоминание — Daily Journal"
+        if is_late
+        else "Напоминание — Daily Journal"
+    )
+    header = "⚠️ Пропущенное напоминание!" if is_late else "⏰ Время выполнить задачу!"
+    return {
+        "notification": {
+            "title": title,
+            "body": f"{header}\n\nЗадача: {task_name}\nДедлайн: {deadline}",
+        },
+        "data": {
+            "task_id": str(task_id) if task_id is not None else "",
+            "type": "reminder",
+            "deadline": deadline,
+            "is_late": "1" if is_late else "0",
+        },
+        "android": {"ttl": getattr(settings, "RUSTORE_PUSH_TTL", "1h")},
+    }
+
+
+def _rustore_error(result: dict) -> str:
+    """Достаёт статус и текст ошибки из ответа Topics API."""
+    body = result.get("body") or {}
+    error = body.get("error") if isinstance(body, dict) else {}
+    status = ""
+    message = ""
+    if isinstance(error, dict):
+        status = str(error.get("status", ""))
+        message = str(error.get("message", ""))
+    if not status and isinstance(body, dict):
+        status = str(body.get("status", ""))
+    if not message:
+        message = str(result.get("text") or body.get("message") or "Неизвестная ошибка RuStore")
+    return f"{status}: {message}" if status else message
+
+
+def _chunks(items: list, size: int):
+    """Разбивает список на пачки фиксированного размера."""
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=60)
+def subscribe_rustore_topic(self, device_id: int) -> None:
+    """Подписывает токен устройства на топик его пользователя RuStore."""
+    try:
+        device = RustoreDevice.objects.get(id=device_id)
+    except RustoreDevice.DoesNotExist:
+        logger.error(f"❌ RustoreDevice ID {device_id} не существует")
+        return
+
+    topic = rustore_topics.topic_name(device.user_id)
+    try:
+        result = rustore_topics.subscribe(topic, [device.token])
+    except RuntimeError as e:
+        device.subscription_error = str(e)
+        device.save(update_fields=["subscription_error"])
+        logger.error(f"❌ {e}")
+        return
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+        countdown = self.default_retry_delay * (2 ** self.request.retries)
+        raise self.retry(exc=e, countdown=countdown) from e
+
+    errors = (result.get("body") or {}).get("errors") or []
+    if errors:
+        device.is_active = False
+        device.is_subscribed = False
+        device.subscription_error = str(errors)
+        device.save(update_fields=["is_active", "is_subscribed", "subscription_error"])
+        logger.warning(f"⚠️ Push-токен {_mask_token(device.token)} деактивирован: {errors}")
+        return
+
+    if result["status_code"] == 200:
+        device.is_subscribed = True
+        device.subscription_error = ""
+        device.synced_at = timezone.now()
+        device.save(update_fields=["is_subscribed", "subscription_error", "synced_at"])
+        logger.info(f"✅ Токен {_mask_token(device.token)} подписан на топик {topic}")
+        return
+
+    device.subscription_error = _rustore_error(result)
+    device.save(update_fields=["subscription_error"])
+    if result["status_code"] in RETRYABLE_STATUS_CODES:
+        countdown = self.default_retry_delay * (2 ** self.request.retries)
+        raise self.retry(exc=NotificationError(_rustore_error(result)), countdown=countdown)
+
+    logger.error(f"❌ Не удалось подписать токен на топик {topic}: {device.subscription_error}")
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=60)
+def unsubscribe_rustore_token(self, token: str, topic: str) -> None:
+    """Отписывает push-токен от топика пользователя RuStore."""
+    try:
+        result = rustore_topics.unsubscribe(topic, [token])
+    except RuntimeError as e:
+        logger.error(f"❌ {e}")
+        return
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+        countdown = self.default_retry_delay * (2 ** self.request.retries)
+        raise self.retry(exc=e, countdown=countdown) from e
+
+    if result["status_code"] == 200 and not (result.get("body") or {}).get("errors"):
+        logger.info(f"✅ Токен {_mask_token(token)} отписан от топика {topic}")
+        return
+
+    logger.error(f"❌ Не удалось отписать токен {_mask_token(token)}: {_rustore_error(result)}")
+    if result["status_code"] in RETRYABLE_STATUS_CODES:
+        countdown = self.default_retry_delay * (2 ** self.request.retries)
+        raise self.retry(exc=NotificationError(_rustore_error(result)), countdown=countdown)
+
+
+@shared_task
+def sync_rustore_subscriptions() -> str:
+    """Ежедневно переподписывает активные токены и выявляет невалидные.
+
+    Публикация в топик не возвращает ошибок по конкретным токенам, поэтому
+    только повторная подписка позволяет узнать об устаревших токенах: RuStore
+    отдаёт список ``errors`` в ответе ``batch_subscribe``. Операция идемпотентна.
+    """
+    if not getattr(settings, "RUSTORE_RECONCILE_ENABLED", True):
+        return "Реконсиляция RuStore отключена"
+
+    devices = list(
+        RustoreDevice.objects.filter(is_active=True).values("id", "user_id", "token")
+    )
+    by_user: dict[int, list[dict]] = {}
+    for device in devices:
+        by_user.setdefault(device["user_id"], []).append(device)
+
+    checked = 0
+    deactivated = 0
+    for user_id, user_devices in by_user.items():
+        topic = rustore_topics.topic_name(user_id)
+        for chunk in _chunks(user_devices, 100):
+            tokens = [item["token"] for item in chunk]
+            try:
+                result = rustore_topics.subscribe(topic, tokens)
+            except (RuntimeError, requests.exceptions.RequestException) as e:
+                logger.error(f"❌ Реконсиляция топика {topic} не удалась: {e}")
+                continue
+
+            errors = (result.get("body") or {}).get("errors") or []
+            bad_tokens = {
+                str(item.get("push_token"))
+                for item in errors
+                if isinstance(item, dict) and item.get("push_token")
+            }
+            if bad_tokens:
+                RustoreDevice.objects.filter(token__in=bad_tokens).update(
+                    is_active=False,
+                    is_subscribed=False,
+                    subscription_error="Устаревший токен (batch_subscribe errors)",
+                )
+                deactivated += len(bad_tokens)
+
+            good_ids = [
+                item["id"] for item in chunk if item["token"] not in bad_tokens
+            ]
+            if good_ids and result["status_code"] == 200:
+                RustoreDevice.objects.filter(id__in=good_ids).update(
+                    is_subscribed=True,
+                    subscription_error="",
+                    synced_at=timezone.now(),
+                )
+                checked += len(good_ids)
+            elif result["status_code"] != 200:
+                logger.error(f"❌ Ошибка реконсиляции топика {topic}: {_rustore_error(result)}")
+
+    return (
+        f"Реконсиляция RuStore завершена: проверено {checked} токенов, "
+        f"деактивировано {deactivated}"
+    )
+
+
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
 def send_rustore_notification(
+    self,
+    attempt_id: int,
+    topic: str,
+    task_name: str,
+    deadline: str,
+    is_late: bool = False,
+    task_id: int | None = None,
+) -> None:
+    """Публикует напоминание в топик пользователя RuStore.
+
+    Один вызов на пользователя независимо от числа его устройств. Публикация
+    не возвращает ошибок по отдельным токенам — невалидные токены выявляет
+    ежедневная реконсиляция. Ретраям только временные ошибки (429/5xx/сеть);
+    400/403 и отсутствие credentials считаем терминальными.
+
+    Args:
+        attempt_id: ID записи NotificationAttempt (создаётся оркестратором).
+        topic: Имя топика пользователя RuStore.
+        task_name: Название задачи для текста уведомления.
+        deadline: Дедлайн задачи в локальном времени (строка).
+        is_late: True, если напоминание доставляется с опозданием.
+        task_id: ID задачи — кладётся в ``data`` для мобильного приложения.
+    """
+    try:
+        attempt = NotificationAttempt.objects.get(id=attempt_id)
+    except NotificationAttempt.DoesNotExist:
+        logger.error(f"❌ NotificationAttempt ID {attempt_id} не существует")
+        return
+
+    attempt.attempts += 1
+    attempt.save(update_fields=["attempts"])
+
+    try:
+        result = rustore_topics.publish(
+            topic, _rustore_message(task_name, deadline, is_late, task_id)
+        )
+    except RuntimeError as e:
+        attempt.status = NotificationAttempt.STATUS_FAILED
+        attempt.error_message = str(e)
+        attempt.save(update_fields=["status", "error_message"])
+        logger.error(f"❌ {e}")
+        return
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+        attempt.status = NotificationAttempt.STATUS_FAILED
+        attempt.error_message = f"Сетевая ошибка RuStore Topics: {e}"
+        attempt.save(update_fields=["status", "error_message"])
+        countdown = self.default_retry_delay * (2 ** self.request.retries)
+        raise self.retry(exc=e, countdown=countdown) from e
+
+    if result["status_code"] == 200:
+        attempt.status = NotificationAttempt.STATUS_SENT
+        attempt.sent_at = timezone.now()
+        attempt.error_message = ""
+        attempt.save(update_fields=["status", "sent_at", "error_message"])
+        logger.info(f"✅ RuStore Push опубликован в топик {topic}: {task_name}")
+        return
+
+    attempt.status = NotificationAttempt.STATUS_FAILED
+    attempt.error_message = f"HTTP {result['status_code']}: {_rustore_error(result)}"
+    attempt.save(update_fields=["status", "error_message"])
+
+    if result["status_code"] in RETRYABLE_STATUS_CODES:
+        countdown = self.default_retry_delay * (2 ** self.request.retries)
+        raise self.retry(
+            exc=NotificationError(attempt.error_message), countdown=countdown
+        )
+
+    logger.error(f"❌ Неустранимая ошибка публикации в топик {topic}: {attempt.error_message}")
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=60)
+def send_rustore_notification_to_tokens(
     self,
     attempt_id: int,
     tokens: list[str],
@@ -304,26 +554,10 @@ def send_rustore_notification(
     is_late: bool = False,
     task_id: int | None = None,
 ) -> None:
-    """Асинхронная отправка напоминания через RuStore Push.
+    """Резервная отправка напрямую по токенам (режим RUSTORE_DELIVERY_MODE=token).
 
-    Использует FCM-совместимый API ``vkpns.rustore.ru`` без дополнительных
-    зависимостей: на каждый push-токен уходит отдельный POST с заголовком
-    ``Authorization: Bearer`` и полем ``android.ttl`` (иначе RuStore хранит
-    недоставленное сообщение до 4 недель).
-
-    Ошибки 400/404 означают невалидный или устаревший токен — такой токен
-    деактивируется в БД. Коды из ``RETRYABLE_STATUS_CODES`` и сетевые сбои
-    приводят к Celery-retry только для ещё не отправленных токенов, чтобы
-    успешно доставленные пуши не дублировались. Ошибки конфигурации
-    (401/403, отсутствующие project_id или ss_token) считаем терминальными.
-
-    Args:
-        attempt_id: ID записи NotificationAttempt (создаётся оркестратором).
-        tokens: Активные push-токены устройств пользователя.
-        task_name: Название задачи для текста уведомления.
-        deadline: Дедлайн задачи в локальном времени (строка).
-        is_late: True, если напоминание доставляется с опозданием.
-        task_id: ID задачи — кладётся в ``data`` для мобильного приложения.
+    Оставляется для отката и smoke-проверок. Каждый токен получает отдельный
+    POST; 400/404 деактивирует устройство, 429/5xx ретраятся.
     """
     try:
         attempt = NotificationAttempt.objects.get(id=attempt_id)
@@ -354,26 +588,9 @@ def send_rustore_notification(
         "Authorization": f"Bearer {service_token}",
         "Content-Type": "application/json",
     }
+    message = _rustore_message(task_name, deadline, is_late, task_id)
 
-    header = "⚠️ Пропущенное напоминание!" if is_late else "⏰ Время выполнить задачу!"
-    title = (
-        "Пропущенное напоминание — Daily Journal"
-        if is_late
-        else "Напоминание — Daily Journal"
-    )
-    body = f"{header}\n\nЗадача: {task_name}\nДедлайн: {deadline}"
-    message_template = {
-        "notification": {"title": title, "body": body},
-        "data": {
-            "task_id": str(task_id) if task_id is not None else "",
-            "type": "reminder",
-            "deadline": deadline,
-            "is_late": "1" if is_late else "0",
-        },
-        "android": {"ttl": getattr(settings, "RUSTORE_PUSH_TTL", "1h")},
-    }
-
-    logger.info(f"📬 Отправляем RuStore Push: {task_name} → {len(tokens)} устройств(а)")
+    logger.info(f"📬 Отправляем RuStore Push (токены): {task_name} → {len(tokens)} устройств(а)")
 
     attempt.attempts += 1
     attempt.save(update_fields=["attempts"])
@@ -384,7 +601,7 @@ def send_rustore_notification(
     retry_exc: Exception | None = None
 
     for token in tokens:
-        payload = {"message": {"token": token, **message_template}}
+        payload = {"message": {"token": token, **message}}
         masked = _mask_token(token)
 
         try:
@@ -397,7 +614,6 @@ def send_rustore_notification(
 
         if response.status_code == 200:
             sent += 1
-            logger.info(f"✅ RuStore Push принят сервисом: {masked}")
             continue
 
         try:
@@ -418,11 +634,6 @@ def send_rustore_notification(
                 details={"status_code": response.status_code, "response_text": response.text},
             )
             remaining.append(token)
-        else:
-            # 401/403 — неверный ss_token, повтор не поможет: это ошибка конфигурации.
-            logger.error(
-                f"❌ Неустранимая ошибка RuStore Push: HTTP {response.status_code}: {error_text}"
-            )
 
     if errors:
         attempt.status = NotificationAttempt.STATUS_FAILED
@@ -434,8 +645,6 @@ def send_rustore_notification(
     attempt.save(update_fields=["status", "sent_at", "error_message"])
 
     if retry_exc is not None:
-        # Повторяем только недоставленные токены: уже отправленные пуши
-        # не должны прийти пользователю второй раз.
         countdown = self.default_retry_delay * (2 ** self.request.retries)
         raise self.retry(
             exc=retry_exc,
@@ -444,9 +653,9 @@ def send_rustore_notification(
         ) from retry_exc
 
     if errors:
-        logger.error(f"❌ RuStore Push: доставлено {sent}/{len(tokens)}. {attempt.error_message}")
+        logger.error(f"❌ RuStore Push (токены): доставлено {sent}/{len(tokens)}")
     else:
-        logger.info(f"✅ RuStore Push отправлен: {task_name} → {len(tokens)} устройств(а)")
+        logger.info(f"✅ RuStore Push (токены) отправлен: {task_name}")
 
 
 @shared_task

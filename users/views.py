@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import update_last_login
+from django.db import transaction
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -331,6 +332,14 @@ class FCMTokenAPIView(APIView):
         )
         logger.info(f"📱 Push-токен {device.masked_token} зарегистрирован для user_id={request.user.id}")
 
+        from daily.tasks import subscribe_rustore_topic
+        from users.rustore_topics import topic_name
+
+        transaction.on_commit(
+            lambda: subscribe_rustore_topic.delay(device.id)
+        )
+        logger.info(f"📱 Подписка на топик {topic_name(request.user.id)} поставлена в очередь")
+
         return Response(
             {"detail": "Push-токен зарегистрирован.", "created": created},
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
@@ -346,6 +355,17 @@ class FCMTokenAPIView(APIView):
             user=request.user,
         ).update(is_active=False)
         logger.info(f"📱 Push-токен деактивирован: user_id={request.user.id}, count={deactivated}")
+
+        if deactivated:
+            from daily.tasks import unsubscribe_rustore_token
+            from users.rustore_topics import topic_name
+
+            token = serializer.validated_data["token"]
+            topic = topic_name(request.user.id)
+            transaction.on_commit(
+                lambda: unsubscribe_rustore_token.delay(token, topic)
+            )
+            logger.info(f"📱 Отписка от топика {topic} поставлена в очередь")
 
         return Response(
             {"detail": "Push-токен деактивирован.", "deactivated": deactivated},

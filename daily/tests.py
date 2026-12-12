@@ -16,7 +16,14 @@ from django.utils import timezone
 from daily.models import Bookmark, NotificationAttempt, Task
 from daily.serializers import TaskUpdateSerializer
 from daily.services import ReminderNotificationService, TaskService
-from daily.tasks import check_daily_reminders, send_rustore_notification
+from daily.tasks import (
+    check_daily_reminders,
+    send_rustore_notification,
+    send_rustore_notification_to_tokens,
+    subscribe_rustore_topic,
+    sync_rustore_subscriptions,
+    unsubscribe_rustore_token,
+)
 from tests.factories import BookmarkFactory, RustoreDeviceFactory, TaskFactory
 
 # =============================================================================
@@ -223,14 +230,10 @@ def make_rustore_attempt(user):
     return attempt, task
 
 
-def rustore_response(status_code: int, error_status: str = ""):
-    """Возвращает мок ответа RuStore с заданным кодом и телом ошибки."""
+def topics_response(status_code: int, body: dict | None = None):
+    """Возвращает мок ответа RuStore Topics API."""
     response = Mock(status_code=status_code, text="Ответ RuStore")
-    response.json.return_value = (
-        {"error": {"status": error_status, "message": "Ошибка RuStore"}}
-        if error_status
-        else {}
-    )
+    response.json.return_value = body or {}
     return response
 
 
@@ -238,11 +241,11 @@ def rustore_response(status_code: int, error_status: str = ""):
 def test_rustore_channel_enqueues_attempt_for_active_device(
     django_capture_on_commit_callbacks, user
 ):
-    """При включённом флаге и активном токене создаётся попытка RuStore."""
+    """При включённом флаге и активном токене создаётся попытка публикации в топик."""
     user.email_notifications = False
     user.fcm_notifications = True
     user.save(update_fields=["email_notifications", "fcm_notifications"])
-    device = RustoreDeviceFactory(user=user)
+    RustoreDeviceFactory(user=user)
     task = TaskFactory(owner=user, reminder_at=timezone.now() - timedelta(minutes=1))
 
     with patch("daily.services._dispatch") as dispatch:
@@ -258,8 +261,30 @@ def test_rustore_channel_enqueues_attempt_for_active_device(
     assert len(items) == 1
     celery_task, kwargs = items[0]
     assert celery_task is send_rustore_notification
-    assert kwargs["tokens"] == [device.token]
+    assert kwargs["topic"] == f"user-{user.id}"
+    assert "tokens" not in kwargs
     assert kwargs["task_id"] == task.id
+
+
+@pytest.mark.django_db
+@override_settings(RUSTORE_DELIVERY_MODE="token")
+def test_rustore_token_mode_uses_legacy_task(
+    django_capture_on_commit_callbacks, user
+):
+    """Резервный режим отправляет задачу по токенам, а не в топик."""
+    user.email_notifications = False
+    user.fcm_notifications = True
+    user.save(update_fields=["email_notifications", "fcm_notifications"])
+    device = RustoreDeviceFactory(user=user)
+    TaskFactory(owner=user, reminder_at=timezone.now() - timedelta(minutes=1))
+
+    with patch("daily.services._dispatch") as dispatch:
+        with django_capture_on_commit_callbacks(execute=True):
+            ReminderNotificationService()._process_new_reminders()
+
+    celery_task, kwargs = dispatch.call_args.args[0][0]
+    assert celery_task is send_rustore_notification_to_tokens
+    assert kwargs["tokens"] == [device.token]
 
 
 @pytest.mark.django_db
@@ -300,19 +325,17 @@ def test_rustore_channel_skipped_without_active_device(
 
 
 @pytest.mark.django_db
-def test_send_rustore_notification_marks_attempt_sent(user):
-    """Успешный ответ 200 фиксируется как доставка и формирует верный payload."""
-    device = RustoreDeviceFactory(user=user)
+def test_send_rustore_notification_publishes_to_topic(user):
+    """Успешная публикация фиксируется как доставка и формирует верный payload."""
     attempt, task = make_rustore_attempt(user)
+    topic = f"user-{user.id}"
 
-    with patch("daily.tasks.requests.post", return_value=rustore_response(200)) as post:
+    with patch(
+        "users.rustore_topics.requests.post",
+        return_value=topics_response(200, {"message": "success"}),
+    ) as post:
         send_rustore_notification(
-            attempt.id,
-            [device.token],
-            "Позвонить в банк",
-            "2026-12-11 14:30",
-            False,
-            task.id,
+            attempt.id, topic, "Позвонить в банк", "2026-12-11 14:30", False, task.id
         )
 
     attempt.refresh_from_db()
@@ -322,14 +345,14 @@ def test_send_rustore_notification_marks_attempt_sent(user):
 
     assert post.call_count == 1
     assert post.call_args.args[0] == (
-        "https://vkpns.rustore.ru/v1/projects/test-project/messages:send"
+        f"https://vkpns-topics.rustore.ru/v1/projects/test-project/topics/{topic}/publish"
     )
     kwargs = post.call_args.kwargs
     assert kwargs["headers"]["Authorization"] == "Bearer test-service-token"
     assert kwargs["timeout"] == 15
 
     message = kwargs["json"]["message"]
-    assert message["token"] == device.token
+    assert "token" not in message
     assert message["notification"]["title"] == "Напоминание — Daily Journal"
     assert "Позвонить в банк" in message["notification"]["body"]
     assert "2026-12-11 14:30" in message["notification"]["body"]
@@ -345,11 +368,13 @@ def test_send_rustore_notification_marks_attempt_sent(user):
 @pytest.mark.django_db
 def test_send_rustore_notification_marks_late_payload(user):
     """Пропущенное напоминание помечается в заголовке и в data."""
-    device = RustoreDeviceFactory(user=user)
     attempt, _ = make_rustore_attempt(user)
 
-    with patch("daily.tasks.requests.post", return_value=rustore_response(200)) as post:
-        send_rustore_notification(attempt.id, [device.token], "Задача", "дедлайн", True, 7)
+    with patch(
+        "users.rustore_topics.requests.post",
+        return_value=topics_response(200, {"message": "success"}),
+    ) as post:
+        send_rustore_notification(attempt.id, f"user-{user.id}", "Задача", "дедлайн", True, 7)
 
     message = post.call_args.kwargs["json"]["message"]
     assert message["notification"]["title"] == "Пропущенное напоминание — Daily Journal"
@@ -358,45 +383,41 @@ def test_send_rustore_notification_marks_late_payload(user):
 
 
 @pytest.mark.django_db
-def test_send_rustore_notification_deactivates_expired_token(user):
-    """Ответ 404 NOT_FOUND деактивирует токен и не запускает ретрай."""
-    device = RustoreDeviceFactory(user=user)
+def test_send_rustore_notification_permission_error_is_terminal(user):
+    """403 FORBIDDEN — терминальная ошибка: ретрай не нужен, ошибка в attempt."""
     attempt, _ = make_rustore_attempt(user)
+    body = {"error": {"status": "FORBIDDEN", "message": "s2s token invalid"}}
 
     with (
-        patch("daily.tasks.requests.post", return_value=rustore_response(404, "NOT_FOUND")),
+        patch("users.rustore_topics.requests.post", return_value=topics_response(403, body)),
         patch.object(send_rustore_notification, "retry") as retry,
     ):
-        send_rustore_notification(attempt.id, [device.token], "Задача", "дедлайн")
+        send_rustore_notification(attempt.id, f"user-{user.id}", "Задача", "дедлайн")
 
-    device.refresh_from_db()
-    assert device.is_active is False
     attempt.refresh_from_db()
     assert attempt.status == NotificationAttempt.STATUS_FAILED
-    assert "NOT_FOUND" in attempt.error_message
+    assert "FORBIDDEN" in attempt.error_message
     retry.assert_not_called()
 
 
 @pytest.mark.django_db
-def test_send_rustore_notification_retries_only_unsent_tokens(user):
-    """При 429 повтор уходит только по токенам, которые не были доставлены."""
-    devices = [RustoreDeviceFactory(user=user) for _ in range(2)]
+def test_send_rustore_notification_retries_on_too_many_requests(user):
+    """429 TOO_MANY_REQUESTS leads to Celery retry."""
     attempt, _ = make_rustore_attempt(user)
-    responses = [rustore_response(200), rustore_response(429, "TOO_MANY_REQUESTS")]
 
     with (
-        patch("daily.tasks.requests.post", side_effect=responses),
+        patch(
+            "users.rustore_topics.requests.post",
+            return_value=topics_response(429, {"error": {"status": "TOO_MANY_REQUESTS"}}),
+        ),
         patch.object(
             send_rustore_notification, "retry", side_effect=RuntimeError("retry")
         ) as retry,
         pytest.raises(RuntimeError, match="retry"),
     ):
-        send_rustore_notification(
-            attempt.id, [device.token for device in devices], "Задача", "дедлайн"
-        )
+        send_rustore_notification(attempt.id, f"user-{user.id}", "Задача", "дедлайн")
 
     retry.assert_called_once()
-    assert retry.call_args.kwargs["args"][1] == [devices[1].token]
     attempt.refresh_from_db()
     assert attempt.status == NotificationAttempt.STATUS_FAILED
 
@@ -404,19 +425,113 @@ def test_send_rustore_notification_retries_only_unsent_tokens(user):
 @pytest.mark.django_db
 def test_send_rustore_notification_without_credentials_is_terminal(user):
     """Отсутствие project_id/ss_token не приводит к сетевому запросу."""
-    device = RustoreDeviceFactory(user=user)
     attempt, _ = make_rustore_attempt(user)
 
     with (
         override_settings(RUSTORE_PROJECT_ID=None),
-        patch("daily.tasks.requests.post") as post,
+        patch("users.rustore_topics.requests.post") as post,
     ):
-        send_rustore_notification(attempt.id, [device.token], "Задача", "дедлайн")
+        send_rustore_notification(attempt.id, f"user-{user.id}", "Задача", "дедлайн")
 
     post.assert_not_called()
     attempt.refresh_from_db()
     assert attempt.status == NotificationAttempt.STATUS_FAILED
     assert "RUSTORE_PROJECT_ID" in attempt.error_message
+
+
+@pytest.mark.django_db
+def test_subscribe_rustore_topic_marks_device_subscribed(user):
+    """Успешная подписка обновляет состояние устройства."""
+    device = RustoreDeviceFactory(user=user)
+
+    with patch(
+        "users.rustore_topics.requests.post",
+        return_value=topics_response(200, {"message": "success"}),
+    ) as post:
+        subscribe_rustore_topic(device.id)
+
+    device.refresh_from_db()
+    assert device.is_subscribed is True
+    assert device.synced_at is not None
+    assert post.call_args.args[0].endswith(
+        f"/topics/user-{user.id}/batch_subscribe"
+    )
+    assert post.call_args.kwargs["json"] == {"push_tokens": [device.token]}
+
+
+@pytest.mark.django_db
+def test_subscribe_rustore_topic_deactivates_token_from_errors(user):
+    """Токен из ответа errors деактивируется."""
+    device = RustoreDeviceFactory(user=user)
+    body = {
+        "message": "1 error(s)",
+        "errors": [
+            {
+                "push_token": device.token,
+                "error": {"status": "NOT_FOUND", "message": "token not found"},
+            }
+        ],
+    }
+
+    with patch("users.rustore_topics.requests.post", return_value=topics_response(200, body)):
+        subscribe_rustore_topic(device.id)
+
+    device.refresh_from_db()
+    assert device.is_active is False
+    assert device.is_subscribed is False
+    assert device.token in device.subscription_error
+
+
+@pytest.mark.django_db
+def test_unsubscribe_rustore_token_calls_topics_api(user):
+    """Отписка отправляет batch_unsubscribe в топик пользователя."""
+    device = RustoreDeviceFactory(user=user)
+    topic = f"user-{user.id}"
+
+    with patch(
+        "users.rustore_topics.requests.post",
+        return_value=topics_response(200, {"message": "success"}),
+    ) as post:
+        unsubscribe_rustore_token(device.token, topic)
+
+    assert post.call_args.args[0].endswith(f"/topics/{topic}/batch_unsubscribe")
+    assert post.call_args.kwargs["json"] == {"push_tokens": [device.token]}
+
+
+@pytest.mark.django_db
+def test_sync_rustore_subscriptions_deactivates_stale_tokens(user):
+    """Реконсиляция деактивирует токены, попавшие в errors."""
+    good = RustoreDeviceFactory(user=user)
+    bad = RustoreDeviceFactory(user=user)
+    body = {
+        "message": "1 error(s)",
+        "errors": [
+            {
+                "push_token": bad.token,
+                "error": {"status": "NOT_FOUND", "message": "token not found"},
+            }
+        ],
+    }
+
+    with patch("users.rustore_topics.requests.post", return_value=topics_response(200, body)):
+        result = sync_rustore_subscriptions()
+
+    assert "деактивировано 1" in result
+    good.refresh_from_db()
+    bad.refresh_from_db()
+    assert good.is_subscribed is True
+    assert bad.is_active is False
+
+
+@pytest.mark.django_db
+@override_settings(RUSTORE_RECONCILE_ENABLED=False)
+def test_sync_rustore_subscriptions_can_be_disabled():
+    """При выключенном флаге реконсиляция не делает запросов."""
+    with patch("users.rustore_topics.requests.post") as post:
+        result = sync_rustore_subscriptions()
+
+    assert "отключена" in result
+    post.assert_not_called()
 
 
 @pytest.mark.django_db
