@@ -72,7 +72,17 @@ jobs:
 
               # Перезапускаем контейнеры (с удалением старых)
               docker compose -f docker-compose.prod.yml up -d --remove-orphans
-              
+
+              # Ждём, пока web начнёт принимать соединения. Иначе nginx
+              # закэширует старый адрес upstream и отдаст 502.
+              for i in $(seq 1 30); do
+                if docker compose -f docker-compose.prod.yml exec -T web \
+                     python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 2)" 2>/dev/null; then
+                  break
+                fi
+                sleep 2
+              done
+
               # Применяем обновлённый конфиг nginx без простоя
               docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
               

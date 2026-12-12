@@ -1,7 +1,17 @@
+# Прод-конфигурация. Хардненинг после аудита 2026-12-11:
+# лимиты памяти, ротация логов, no-new-privileges, DEBUG=False в окружении.
 services:
   redis:
     image: redis:7-alpine
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
@@ -12,6 +22,14 @@ services:
     user: "appuser"
     image: ghcr.io/burmspb-code/daily_journal:latest
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     # collectstatic при старте; ошибка статики не блокирует запуск web
     command: >
       sh -c "python manage.py collectstatic --noinput;
@@ -28,8 +46,16 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       # Используем IP шлюза Docker, который мы нашли через ip addr
       - DB_HOST=172.17.0.1
+      # На VPS PostgreSQL 16 слушает 5432. Явно переопределяем DB_PORT из .env:
+      # environment имеет приоритет над env_file, поэтому старое значение
+      # 5433 из локального .env больше не сломает деплой.
+      - DB_PORT=5432
+      # Отладка на проде запрещена: страницы ошибок раскрывают настройки и код.
+      - DEBUG=False
+      # Хосты задаём здесь, чтобы деплой .env не отключал сайт.
+      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,localhost,127.0.0.1
       # Доверенный origin для CSRF при работе через HTTPS
-      - "CSRF_TRUSTED_ORIGINS=https://78.17.46.52"
+      - "CSRF_TRUSTED_ORIGINS=https://194.58.223.7,https://burm-server.com,https://78.17.46.52"
     depends_on:
       redis:
         condition: service_healthy
@@ -38,12 +64,23 @@ services:
     user: "appuser"
     image: ghcr.io/burmspb-code/daily_journal:latest
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     command: celery -A config worker --loglevel=info
     env_file:
       - .env
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - DB_HOST=172.17.0.1
+      - DB_PORT=5432
+      - DEBUG=False
+      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,localhost,127.0.0.1
     depends_on:
       redis:
         condition: service_healthy
@@ -52,12 +89,23 @@ services:
     user: "appuser"
     image: ghcr.io/burmspb-code/daily_journal:latest
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     command: celery -A config beat --loglevel=info
     env_file:
       - .env
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - DB_HOST=172.17.0.1
+      - DB_PORT=5432
+      - DEBUG=False
+      - ALLOWED_HOSTS=194.58.223.7,burm-server.com,localhost,127.0.0.1
     depends_on:
       redis:
         condition: service_healthy
@@ -65,6 +113,14 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     ports:
       - "80:80"
       - "443:443"

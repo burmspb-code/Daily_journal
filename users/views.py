@@ -1,13 +1,14 @@
 """Представления для регистрации, проверки подлинности и управления профилем пользователя."""
 
 import logging
+from typing import ClassVar
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import update_last_login
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.generic import CreateView, FormView, TemplateView, UpdateView, View
@@ -20,13 +21,15 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
+from .exceptions import InvalidActivationCode
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
-from .models import CustomUser, RustoreDevice
+from .models import CustomUser
+from .push_channel import apply_notifications_change, confirm_channel, generate_channel, qr_payload, qr_png
 from .serializers import (
     EmailVerificationSerializer,
-    FCMTokenSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
+    PushChannelConfirmSerializer,
     UserRegisterSerializer,
     UserSerializer,
 )
@@ -38,6 +41,7 @@ from .services import (
     resend_activation_email,
     send_password_reset_mail,
 )
+from .throttles import PushChannelConfirmThrottle
 
 User = get_user_model()
 
@@ -142,13 +146,20 @@ class UserProfileUpdateView(LoginRequiredMixin, UpdateView):
     def get_object(self, queryset=None):
         return self.request.user
 
+    def get_form_kwargs(self):
+        """Запоминает исходное состояние галочки до мутации экземпляра формой."""
+        self.was_fcm_enabled = self.object.fcm_notifications
+        return super().get_form_kwargs()
+
     def get(self, request, *args, **kwargs):
         if request.headers.get("x-requested-with") != "XMLHttpRequest":
             return redirect("daily:task_list")
         return super().get(request, *args, **kwargs)
 
     def form_valid(self, form):
+        was_enabled = self.was_fcm_enabled
         self.object = form.save()
+        apply_notifications_change(self.object, was_enabled)
         if self.request.headers.get("x-requested-with") == "XMLHttpRequest":
             return JsonResponse({"success": True})
         messages.success(self.request, "Профиль успешно обновлен.")
@@ -161,6 +172,21 @@ class UserProfileUpdateView(LoginRequiredMixin, UpdateView):
                 status=400,
             )
         return super().form_invalid(form)
+
+
+class PushChannelQRView(LoginRequiredMixin, View):
+    """Отдаёт авторизованному пользователю PNG с QR-кодом его push-канала."""
+
+    def get(self, request, *_, **__):
+        """Генерирует канал при первом запросе и возвращает QR без кэширования."""
+        if not request.user.fcm_notifications:
+            raise Http404("Push-канал не включён")
+        generate_channel(request.user)
+        response = HttpResponse(
+            qr_png(qr_payload(request.user)).getvalue(), content_type="image/png"
+        )
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class WebPasswordResetView(auth_views.PasswordResetView):
@@ -300,55 +326,50 @@ class UserMeAPIView(RetrieveUpdateDestroyAPIView):
 
 
 @extend_schema(
-    summary="Регистрация и удаление push-токена RuStore",
+    summary="Подтверждение канала MobileGateway",
     description=(
-        "POST сохраняет push-токен устройства текущего пользователя: новый токен "
-        "создаёт запись, повторный — обновляет владельца и флаг активности. "
-        "DELETE деактивирует указанный токен текущего пользователя."
+        "Принимает код активации из QR-кода и возвращает секретный топик RuStore "
+        "вместе с именем отправителя. JWT не требуется: секретом является код."
     ),
-    request=FCMTokenSerializer,
+    request=PushChannelConfirmSerializer,
     responses={
-        200: OpenApiResponse(description="Токен обновлён или деактивирован."),
-        201: OpenApiResponse(description="Токен зарегистрирован."),
-        400: OpenApiResponse(description="Ошибка валидации данных."),
+        200: inline_serializer(
+            name="PushChannelConfirmSuccessResponse",
+            fields={
+                "detail": serializers.CharField(default="Канал подтверждён."),
+                "push_topic": serializers.CharField(),
+                "sender": serializers.CharField(),
+            },
+        ),
+        400: OpenApiResponse(description="Неверный или отозванный код активации."),
+        429: OpenApiResponse(description="Превышен лимит попыток подтверждения."),
     },
     tags=["Уведомления"],
 )
-class FCMTokenAPIView(APIView):
-    """API регистрации и деактивации push-токена RuStore для мобильного приложения."""
+class PushChannelConfirmAPIView(APIView):
+    """API подтверждения кода активации push-канала для MobileGateway."""
 
-    permission_classes = (IsAuthenticated,)
-    serializer_class = FCMTokenSerializer
+    permission_classes = (AllowAny,)
+    authentication_classes: ClassVar[tuple] = ()
+    throttle_classes = (PushChannelConfirmThrottle,)
+    serializer_class = PushChannelConfirmSerializer
 
     def post(self, request, *_, **__):
-        """Создаёт или обновляет запись устройства для переданного push-токена."""
-        serializer = FCMTokenSerializer(data=request.data)
+        """Подтверждает код и возвращает топик с именем отправителя."""
+        serializer = PushChannelConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        device, created = RustoreDevice.objects.update_or_create(
-            token=serializer.validated_data["token"],
-            defaults={"user": request.user, "is_active": True},
-        )
-        logger.info(f"📱 Push-токен {device.masked_token} зарегистрирован для user_id={request.user.id}")
+        try:
+            push_topic, sender = confirm_channel(serializer.validated_data["code"])
+        except InvalidActivationCode as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(
-            {"detail": "Push-токен зарегистрирован.", "created": created},
-            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
-        )
-
-    def delete(self, request, *_, **__):
-        """Деактивирует токен, принадлежащий текущему пользователю."""
-        serializer = FCMTokenSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        deactivated = RustoreDevice.objects.filter(
-            token=serializer.validated_data["token"],
-            user=request.user,
-        ).update(is_active=False)
-        logger.info(f"📱 Push-токен деактивирован: user_id={request.user.id}, count={deactivated}")
-
-        return Response(
-            {"detail": "Push-токен деактивирован.", "deactivated": deactivated},
+            {
+                "detail": "Канал подтверждён.",
+                "push_topic": push_topic,
+                "sender": sender,
+            },
             status=status.HTTP_200_OK,
         )
 

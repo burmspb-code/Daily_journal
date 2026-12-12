@@ -4,12 +4,14 @@
 письма и расчёт лимитов тарифных планов.
 """
 
+import json
 from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
+from django.core.cache import cache
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
@@ -22,7 +24,16 @@ from users.constants import (
     ACTIVATION_RESEND_DAILY_LIMIT,
     ACTIVATION_RESEND_WINDOW,
 )
-from users.models import CustomUser, RustoreDevice
+from users.exceptions import InvalidActivationCode
+from users.models import CustomUser
+from users.push_channel import (
+    apply_notifications_change,
+    confirm_channel,
+    generate_channel,
+    mask_secret,
+    qr_payload,
+    qr_png,
+)
 from users.services import (
     EmailActivationError,
     InvalidActivationToken,
@@ -469,7 +480,7 @@ def test_profile_page_without_ajax_redirects_to_tasks(client):
 
 
 # =============================================================================
-# PUSH-ТОКЕНЫ RUSTORE
+# QR-АКТИВАЦИЯ PUSH-КАНАЛА (MOBILEGATEWAY)
 # =============================================================================
 
 
@@ -480,87 +491,206 @@ def api_client_for(user):
     return client
 
 
-@pytest.mark.django_db
-def test_fcm_token_post_registers_active_device():
-    """POST создаёт активное устройство для текущего пользователя."""
-    user = make_user("push-owner", "push-owner@example.com")
-
-    response = api_client_for(user).post(
-        reverse("users:api_fcm_token"), {"token": "token-abc"}, format="json"
-    )
-
-    assert response.status_code == 201
-    assert response.json()["created"] is True
-    device = RustoreDevice.objects.get(token="token-abc")
-    assert device.user == user
-    assert device.is_active is True
+def enable_push(user):
+    """Включает галочку пушей и создаёт секретный канал пользователя."""
+    user.fcm_notifications = True
+    user.save(update_fields=["fcm_notifications"])
+    generate_channel(user)
+    return user
 
 
 @pytest.mark.django_db
-def test_fcm_token_post_reactivates_and_reassigns_existing_token():
-    """Повторная регистрация возвращает 200 и перепривязывает токен."""
-    owner = make_user("old-owner", "old-owner@example.com")
-    device = RustoreDevice.objects.create(user=owner, token="token-shared", is_active=False)
-    new_owner = make_user("new-owner", "new-owner@example.com")
+def test_generate_channel_is_idempotent():
+    """Повторная генерация не меняет уже выданные топик и код."""
+    user = make_user("channel-owner", "channel-owner@example.com")
 
-    response = api_client_for(new_owner).post(
-        reverse("users:api_fcm_token"), {"token": "token-shared"}, format="json"
+    generate_channel(user)
+    topic, code = user.push_topic, user.push_activation_code
+    generate_channel(user)
+    user.refresh_from_db()
+
+    assert topic.startswith("dj_")
+    assert code.startswith("djact_")
+    assert user.push_topic == topic
+    assert user.push_activation_code == code
+    assert "..." in mask_secret(topic)
+    assert topic[-6:] in mask_secret(topic)
+
+
+@pytest.mark.django_db
+def test_confirm_channel_returns_topic_and_sender():
+    """Подтверждение возвращает топик и sender; код многоразовый."""
+    user = enable_push(make_user("confirmer", "confirmer@example.com"))
+
+    topic, sender = confirm_channel(user.push_activation_code)
+    assert topic == user.push_topic
+    assert sender == "Daily Journal"
+    user.refresh_from_db()
+    assert user.push_confirmed_at is not None
+
+    first_confirmed_at = user.push_confirmed_at
+    assert confirm_channel(user.push_activation_code) == (topic, sender)
+    user.refresh_from_db()
+    assert user.push_confirmed_at == first_confirmed_at
+
+
+@pytest.mark.django_db
+def test_confirm_channel_rejects_unknown_and_disabled_code():
+    """Неизвестный код и код отключённого канала не подтверждаются."""
+    with pytest.raises(InvalidActivationCode):
+        confirm_channel("djact_unknown")
+
+    user = make_user("disabled-channel", "disabled-channel@example.com")
+    generate_channel(user)
+    with pytest.raises(InvalidActivationCode):
+        confirm_channel(user.push_activation_code)
+
+
+@pytest.mark.django_db
+def test_confirm_endpoint_returns_topic_and_sender_without_jwt():
+    """Публичный confirm по коду возвращает топик и sender без авторизации."""
+    user = enable_push(make_user("confirm-api", "confirm-api@example.com"))
+
+    response = APIClient().post(
+        reverse("users:api_push_channel_confirm"),
+        {"code": user.push_activation_code},
+        format="json",
     )
 
     assert response.status_code == 200
-    device.refresh_from_db()
-    assert device.user == new_owner
-    assert device.is_active is True
+    assert response.json() == {
+        "detail": "Канал подтверждён.",
+        "push_topic": user.push_topic,
+        "sender": "Daily Journal",
+    }
 
 
 @pytest.mark.django_db
-def test_fcm_token_delete_deactivates_only_own_token():
-    """DELETE деактивирует только токен текущего пользователя."""
-    user = make_user("deleter", "deleter@example.com")
-    other = make_user("keeper", "keeper@example.com")
-    own = RustoreDevice.objects.create(user=user, token="token-own")
-    foreign = RustoreDevice.objects.create(user=other, token="token-foreign")
-
-    client = api_client_for(user)
-    response = client.delete(
-        reverse("users:api_fcm_token"), {"token": foreign.token}, format="json"
+def test_confirm_endpoint_rejects_invalid_code():
+    """Неверный код даёт 400 без утечки топика."""
+    response = APIClient().post(
+        reverse("users:api_push_channel_confirm"), {"code": "bad"}, format="json"
     )
-    assert response.json()["deactivated"] == 0
-    foreign.refresh_from_db()
-    assert foreign.is_active is True
 
-    response = client.delete(
-        reverse("users:api_fcm_token"), {"token": own.token}, format="json"
-    )
-    assert response.json()["deactivated"] == 1
-    own.refresh_from_db()
-    assert own.is_active is False
-
-
-@pytest.mark.django_db
-def test_fcm_token_endpoint_requires_auth_and_non_empty_token():
-    """Без JWT доступ запрещён, пустой токен не проходит валидацию."""
-    url = reverse("users:api_fcm_token")
-    assert APIClient().post(url, {"token": "token"}, format="json").status_code in (401, 403)
-
-    response = api_client_for(make_user("validator", "validator@example.com")).post(
-        url, {"token": "   "}, format="json"
-    )
     assert response.status_code == 400
-    assert "token" in response.json()
+    assert "push_topic" not in response.json()
 
 
 @pytest.mark.django_db
-def test_user_me_exposes_and_updates_fcm_notifications():
-    """Флаг push-уведомлений доступен через профиль API."""
-    user = make_user("flagger", "flagger@example.com")
+def test_confirm_endpoint_is_throttled():
+    """После десяти попыток с одного IP confirm отвечает 429."""
+    user = enable_push(make_user("throttled", "throttled@example.com"))
+    cache.clear()
+    url = reverse("users:api_push_channel_confirm")
+
+    for _ in range(10):
+        response = APIClient().post(
+            url, {"code": user.push_activation_code}, format="json", REMOTE_ADDR="10.9.8.7"
+        )
+        assert response.status_code == 200
+
+    response = APIClient().post(
+        url, {"code": user.push_activation_code}, format="json", REMOTE_ADDR="10.9.8.7"
+    )
+    assert response.status_code == 429
+    cache.clear()
+
+
+@pytest.mark.django_db
+def test_qr_payload_and_png():
+    """QR несёт конверт с кодом и sender, но не содержит топик."""
+    user = enable_push(make_user("qr-owner", "qr-owner@example.com"))
+
+    payload = qr_payload(user)
+
+    assert payload["v"] == 1
+    assert payload["action"] == "push_channel_confirm"
+    assert payload["endpoint"] == "https://burm-server.com/users/api/v1/push-channel/confirm/"
+    assert payload["payload"]["code"] == user.push_activation_code
+    assert payload["payload"]["sender"] == "Daily Journal"
+    assert user.push_topic not in json.dumps(payload)
+    assert qr_png(payload).getvalue().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+@pytest.mark.django_db
+def test_qr_view_requires_login_and_enabled_channel(client):
+    """QR доступен только владельцу с включённой галочкой и не кэшируется."""
+    url = reverse("users:push_channel_qr")
+    user = make_user("qr-view", "qr-view@example.com")
+
+    assert client.get(url).status_code in (302, 403)
+    client.force_login(user)
+    assert client.get(url).status_code == 404
+
+    enable_push(user)
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert response["Content-Type"] == "image/png"
+    assert response["Cache-Control"] == "no-store"
+
+
+@pytest.mark.django_db
+def test_user_me_patch_creates_channel_and_rotates_on_reenable(django_capture_on_commit_callbacks):
+    """Включение через /me/ создаёт канал; повторное включение — ротирует."""
+    user = make_user("me-channel", "me-channel@example.com")
     client = api_client_for(user)
     url = reverse("users:api_user_me")
 
-    assert client.get(url).json()["fcm_notifications"] is False
-
-    response = client.patch(url, {"fcm_notifications": True}, format="json")
-
-    assert response.status_code == 200
+    with django_capture_on_commit_callbacks(execute=False):
+        response = client.patch(url, {"fcm_notifications": True}, format="json")
     user.refresh_from_db()
+    assert response.status_code == 200
     assert user.fcm_notifications is True
+    first_topic, first_code = user.push_topic, user.push_activation_code
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with mock.patch("daily.tasks.send_push_channel_control") as control_task:
+            client.patch(url, {"fcm_notifications": False}, format="json")
+    control_task.delay.assert_called_once_with(user.id, "channel_disabled", first_topic)
+
+    with django_capture_on_commit_callbacks(execute=False):
+        client.patch(url, {"fcm_notifications": True}, format="json")
+    user.refresh_from_db()
+    assert user.push_topic != first_topic
+    assert user.push_activation_code != first_code
+    assert user.push_confirmed_at is None
+
+
+@pytest.mark.django_db
+def test_web_profile_form_syncs_channel(client, django_capture_on_commit_callbacks):
+    """Веб-профиль использует ту же логику включения и отключения канала."""
+    user = make_user("web-channel", "web-channel@example.com")
+    client.force_login(user)
+    url = reverse("users:profile")
+    headers = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"}
+
+    with django_capture_on_commit_callbacks(execute=False):
+        response = client.post(
+            url, {"fcm_notifications": "on", "email_notifications": "on"}, **headers
+        )
+    user.refresh_from_db()
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert user.fcm_notifications is True
+    assert user.push_topic is not None
+
+    topic = user.push_topic
+    with django_capture_on_commit_callbacks(execute=True):
+        with mock.patch("daily.tasks.send_push_channel_control") as control_task:
+            client.post(url, {"email_notifications": "on"}, **headers)
+    user.refresh_from_db()
+    assert user.fcm_notifications is False
+    control_task.delay.assert_called_once_with(user.id, "channel_disabled", topic)
+
+
+@pytest.mark.django_db
+def test_apply_notifications_change_without_channel_does_not_enqueue():
+    """Пустое изменение галочки не создаёт канал и служебных задач."""
+    user = make_user("no-change", "no-change@example.com")
+
+    apply_notifications_change(user, False)
+
+    user.refresh_from_db()
+    assert user.fcm_notifications is False
+    assert user.push_topic is None

@@ -8,6 +8,13 @@
 - Compose: `docker compose -f docker-compose.prod.yml ...`; сервисы `web`, `celery`, `celery-beat`, `redis`.
 - nginx: `server_name 194.58.223.7`; сертификат Let's Encrypt только на IP, отдельного домена у приложения нет.
 
+## База данных на VPS
+
+- PostgreSQL 16 (`postgresql@16-main.service`) работает на хосте и слушает только `127.0.0.1:5432` и `172.17.0.1:5432` (шлюз Docker). `pg_hba.conf` пускает `172.17.0.0/16` и `172.18.0.0/16`; снаружи порт закрыт (UFW).
+- Контейнеры обращаются к БД через `DB_HOST=172.17.0.1` (шлюз Docker) и `DB_PORT=5432`. Оба значения **жёстко заданы в `docker-compose.prod.yml`** в секции `environment` для `web`, `celery` и `celery-beat`: `environment` имеет приоритет над `env_file`, поэтому старое значение `DB_PORT=5433` из `.env` не может сломать деплой.
+- CI при каждом деплое копирует `docker-compose.prod.yml` на VPS, так что исправление порта в репозитории автоматически попадёт на сервер.
+- Если `migrate` при старте `web` падает с `connection ... port 5432 failed`, проверять надо кластер (`pg_lsclusters`, `ss -lntp | grep 5432`), а не файл миграций.
+
 ## Почта
 
 - `EMAIL_BACKEND = django.core.mail.backends.smtp.EmailBackend`.
@@ -16,17 +23,29 @@
 - `django-anymail` в образе не установлен, переменные Brevo кодом не используются.
 - Задеплоенный образ: `ghcr.io/burmspb-code/daily_journal:latest`, image ID `ba779bea2428`.
 
-## Push-уведомления через RuStore
+## Push-уведомления через RuStore (QR-активация MobileGateway)
 
-- Канал `rustore` использует FCM-совместимый API `vkpns.rustore.ru`; новой зависимости нет, запросы идут через `requests` (HTTPS 443).
-- В консоли RuStore: **Инструменты → push-уведомления → Проекты**; оттуда берутся `RUSTORE_PROJECT_ID` (ID проекта) и `RUSTORE_SERVICE_TOKEN` (S2S-токен, до 5 токенов на проект).
+Сервер **не хранит push-токены**: для пользователя создаётся секретный топик
+`dj_<hash>` и код активации. Приложение MobileGateway сканирует QR из профиля,
+вызывает `POST /users/api/v1/push-channel/confirm/` и подписывается на топик
+само. Контракт клиента — `docs/mobilegateway.md`, серверный план — `docs/fcm-plan.md`.
+
+- Канал `rustore` публикует через **Topics API** `vkpns-topics.rustore.ru`: одна публикация на напоминание в топик пользователя. В `data` каждого пуша передаются `topic`, `sender`, `type`, `task_id`, `deadline`, `is_late`; TTL 1 час.
+- Запросы идут через `requests`, для генерации QR на сервере добавлена зависимость `qrcode` (PNG).
+- В консоли RuStore: **Инструменты → push-уведомления → Проекты**; оттуда берутся `RUSTORE_PROJECT_ID` (ID проекта) и `RUSTORE_SERVICE_TOKEN` (S2S-токен, до 5 токенов на проект). Токен не попадает в QR, логи и мобильное приложение.
 - Переменные задаются в `/opt/daily_journal/.env` (или через CI/CD), в git не коммитятся:
   - `RUSTORE_PROJECT_ID=...`
   - `RUSTORE_SERVICE_TOKEN=...`
-  - `RUSTORE_PUSH_TTL=1h` — время жизни недоставленного пуша; без поля RuStore хранит сообщение до 4 недель.
-- Мобильное приложение регистрирует push-токен через `POST /users/api/v1/fcm-token/` с JWT; у пользователя должен быть включён флаг `fcm_notifications` (`PATCH /users/api/v1/me/`).
+  - `RUSTORE_PUSH_TTL=1h` — время жизни пуша; без поля RuStore хранит сообщение до 4 недель.
+  - `PUSH_CHANNEL_BASE_URL=https://burm-server.com` — HTTPS-хост для endpoint в QR; хост должен быть в whitelist MobileGateway.
+- Миграции: `users/0009` (поля `push_topic`/`push_activation_code`/`push_confirmed_at`, удаление `RustoreDevice`, генерация каналов для существующих пользователей), `daily/0020` (удаление `PeriodicTask` реконсиляции). Расписание хранится в БД (`DatabaseScheduler`); проверить отсутствие старой задачи:
+  ```bash
+  docker compose -f docker-compose.prod.yml exec -T web python manage.py shell -c "from django_celery_beat.models import PeriodicTask; print(PeriodicTask.objects.filter(task='daily.tasks.sync_rustore_subscriptions').count())"
+  ```
+- Включение/выключение галочки: `PATCH /users/api/v1/me/` или веб-профиль. При включении создаётся канал и показывается QR (`GET /users/push-channel/qr/`, только PNG для владельца, `Cache-Control: no-store`); при выключении ставится в очередь data-only `channel_disabled`. Повторное включение ротирует топик и код.
+- Confirmed-эндпоинт публичный, секрет — код, лимит 10 запросов/час на IP.
 - Smoke-проверка перед проверкой бэкенда: консоль RuStore → проект → вкладка «Тестовые уведомления» → вставить push-токен устройства и отправить тестовый пуш.
-- После деплоя: применить миграции, рестарт `web`/`celery`/`celery-beat`, дождаться напоминания и проверить в БД запись `NotificationAttempt(channel="rustore", status="sent")`. Ошибки 400/404 деактивируют соответствующий `RustoreDevice`; 429/5xx ретраятся Celery.
+- После деплоя: применить миграции, рестарт `web`/`celery`/`celery-beat`, отсканировать QR в MobileGateway и дождаться напоминания. Проверить в БД запись `NotificationAttempt(channel="rustore", status="sent")` и отсутствие новых пушей после снятия галочки. 429/5xx/сеть ретраятся Celery, 400/403 терминальные.
 
 ## Диагностика от 24.11.2026
 

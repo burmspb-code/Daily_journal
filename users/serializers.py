@@ -15,6 +15,7 @@ from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
 
 from users.models import CustomUser
+from users.push_channel import apply_notifications_change
 
 User = get_user_model()
 
@@ -78,11 +79,18 @@ class UserSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id", "email",)
 
+    def update(self, instance, validated_data):
+        """Обновляет профиль и синхронизирует канал RuStore после смены галочки."""
+        was_enabled = instance.fcm_notifications
+        user = super().update(instance, validated_data)
+        apply_notifications_change(user, was_enabled)
+        return user
 
-class FCMTokenSerializer(serializers.Serializer):
-    """Сериализатор регистрации и удаления push-токена RuStore."""
 
-    token = serializers.CharField(max_length=4096, trim_whitespace=True)
+class PushChannelConfirmSerializer(serializers.Serializer):
+    """Сериализатор подтверждения кода активации push-канала."""
+
+    code = serializers.CharField(max_length=64, trim_whitespace=True)
 
 
 class EmailVerificationSerializer(serializers.Serializer):

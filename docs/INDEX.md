@@ -2,7 +2,7 @@
 
 ## Правила проекта
 
-- Тесты: `poetry run pytest -q` (на 11.12.2026 — 91 passed).
+- Тесты: `poetry run pytest -q` (на 12.12.2026 — 97 passed).
 - Линтер: `ruff check .` перед коммитом.
 - Ветка `develop` — источник истины; рабочие ветки от неё. Текущая рабочая: `feature/yandex-smtp`.
 - Отправка почты только через Django `EMAIL_BACKEND` / Яндекс SMTP (`smtp.yandex.ru:465`, SSL). Brevo, `django-anymail` и Cloud Function удалены осознанно.
@@ -10,6 +10,7 @@
 - Ответы пользователю — на русском языке.
 - VPS: `root@194.58.223.7 -p 2222`, проект в `/opt/daily_journal`. Алиас `mib` — другой хост.
 - Python 3.14 и `requires-python = ">=3.14,<3.15"` — корректны, менять не нужно.
+- QR push-канала: endpoint только HTTPS с хоста из whitelist MobileGateway (`194.58.223.7`, `burm-server.com`), базовый адрес задаётся `PUSH_CHANNEL_BASE_URL`. Новый хост сначала добавляется в whitelist приложения.
 - Не предлагать автоматическую очистку данных пользователя; решение по лимитам задач и закладок остаётся за ним.
 
 ## Карта документации
@@ -21,7 +22,9 @@
 | `docs/workflow.md` | сценарии команд `/o/*` |
 | `docs/agent-settings.md` | манифест команд, моделей и правил |
 | `docs/topics/INDEX.md` | выбор и переключение тем |
-| `docs/deployment.md` | VPS, SMTP, тикет AdminVPS |
+| `docs/deployment.md` | VPS, SMTP, БД, RuStore Push, тикет AdminVPS |
+| `docs/fcm-plan.md` | подробный план перехода на QR-активацию канала MobileGateway |
+| `docs/mobilegateway.md` | контракт и инструкция для разработчика отдельного приложения MobileGateway |
 | `docs/decisions.md` | почему приняты те или иные решения |
 | `docs/handoff.md` | быстрая сводка активной темы |
 | `opencode.json` | модели, агенты, компактизация |
