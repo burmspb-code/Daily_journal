@@ -64,7 +64,19 @@ Data-миграция для существующих пользователей
 - `confirm_channel(code)` — ищет пользователя по коду, выставляет `push_confirmed_at=timezone.now()`, возвращает `user.push_topic`; код не одноразовый;
 - `rotate_channel(user)` — генерирует новые `push_topic`/`push_activation_code`, сбрасывает `push_confirmed_at`;
 - `disable_channel(user)` — ставит `fcm_notifications=False` и ставит в очередь control-сообщение `channel_disabled`;
-- `qr_payload(user)` — возвращает `{"v": 1, "endpoint": <abs URL confirm>, "code": <code>}`.
+- `qr_payload(user)` — возвращает универсальный конверт:
+  ```json
+  {
+    "v": 1,
+    "action": "push_channel_confirm",
+    "endpoint": "<abs URL confirm>",
+    "payload": {"code": "<code>", "expires_at": null}
+  }
+  ```
+  Поле `payload` специфично для `action`; формат конверта одинаков для всех будущих QR.
+- `qr_png(payload)` — каноническая сериализация (`json.dumps(..., sort_keys=True, separators=(",", ":"), ensure_ascii=False)`) и генерация PNG через `qrcode` с `ERROR_CORRECT_M`.
+
+Конверт спроектирован так, чтобы MobileGateway парсил **все** QR одинаково: проверяет `v`, `action`, `endpoint` и передаёт `payload` нужному обработчику. Сейчас зарегистрировано одно действие `push_channel_confirm`; новые действия добавляются без изменения парсера.
 
 Безопасность:
 
