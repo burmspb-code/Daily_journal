@@ -246,7 +246,7 @@ Daily_Journal/
 
 ### 📱 REST API V1 (JSON)
 
-Эндпоинты защищены авторизацией `Bearer <JWT_TOKEN>` в заголовке `Authorization`; исключение — `push-channel/confirm/`, где секретом служит код активации:
+Эндпоинты защищены авторизацией `Bearer <JWT_TOKEN>` в заголовке `Authorization`; веб-эндпоинты `push-channel/connect|status|disconnect/` дополнительно принимают сессионную куку, а `push-channel/confirm/` публичный — там секретом служит код активации:
 
 | Метод | URL | View-класс | Описание | Название (`name`) |
 | :--- | :--- | :--- | :--- | :--- |
