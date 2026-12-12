@@ -16,10 +16,12 @@ from django.urls import reverse
 from django.views.generic import CreateView, FormView, TemplateView, UpdateView, View
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view, inline_serializer
 from rest_framework import serializers, status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.generics import CreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
@@ -467,6 +469,8 @@ class PushChannelConnectAPIView(APIView):
     """API подготовки канала и получения способов подключения."""
 
     permission_classes = (IsAuthenticated,)
+    # Веб-профиль ходит с сессионной кукой, мобильный клиент — с JWT.
+    authentication_classes = (JWTAuthentication, SessionAuthentication)
 
     def post(self, request, *_, **__):
         """Создаёт или переиспользует канал и возвращает артефакты способов."""
@@ -497,6 +501,7 @@ class PushChannelStatusAPIView(APIView):
     """API опроса состояния подключения из веб-профиля."""
 
     permission_classes = (IsAuthenticated,)
+    authentication_classes = (JWTAuthentication, SessionAuthentication)
 
     def get(self, request, *_, **__):
         """Возвращает текущее состояние канала и свежий HTML блока."""
@@ -528,6 +533,7 @@ class PushChannelDisconnectAPIView(APIView):
     """API явного отключения push-канала пользователем."""
 
     permission_classes = (IsAuthenticated,)
+    authentication_classes = (JWTAuthentication, SessionAuthentication)
 
     def post(self, request, *_, **__):
         """Отключает канал и возвращает новое состояние."""
