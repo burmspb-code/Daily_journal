@@ -55,7 +55,7 @@ RUSTORE_PUSH_TTL = os.getenv("RUSTORE_PUSH_TTL", "1h")
 # Базовый адрес для endpoint подтверждения канала в QR-коде. Хост обязан
 # входить в whitelist MobileGateway; схема только HTTPS.
 PUSH_CHANNEL_BASE_URL = os.getenv(
-    "PUSH_CHANNEL_BASE_URL", "https://burm-server.com"
+    "PUSH_CHANNEL_BASE_URL", "https://194.58.223.7"
 ).strip().rstrip("/")
 
 # Список хостов задаётся через .env, например:

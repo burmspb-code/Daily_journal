@@ -30,7 +30,7 @@
     "code": "djact_a3f9c1...",
     "expires_at": null,
     "sender": "Daily Journal",
-    "wait_endpoint": "https://burm-server.com/users/api/v1/push-channel/status/",
+    "wait_endpoint": "https://194.58.223.7/users/api/v1/push-channel/status/",
     "wait_until": "2026-12-12T16:10:00+00:00",
     "poll_interval_ms": 2500
   }
@@ -57,8 +57,8 @@
 1. Проверить `v == 1`; неизвестную версию отклонить с сообщением «обновите приложение».
 2. Проверить `action` по whitelist; неизвестное действие не выполнять.
 3. Проверить, что `endpoint` использует **HTTPS** и его хост входит в список разрешённых:
-   - `194.58.223.7`
-   - `burm-server.com`
+   - `194.58.223.7` — рабочий хост (nginx и TLS-сертификат)
+   - `burm-server.com` — в whitelist, но сейчас не резолвится; Daily Journal его не выдаёт
    
    Нельзя стучаться на произвольный адрес из QR.
 4. Проверить `payload` на обязательные поля: `code` и `sender`. `sender` должен быть непустой строкой до 30 символов и совпадать с ожидаемым именем серверного приложения.
@@ -87,7 +87,7 @@ HANDLERS[env.action]!!(env.endpoint, env.payload)
 В окне подключения показывается ссылка вида:
 
 ```
-https://burm-server.com/users/push-channel/link/?d=<base64url(JSON-конверт)>
+https://194.58.223.7/users/push-channel/link/?d=<base64url(JSON-конверт)>
 ```
 
 - `d` — канонический JSON того же конверта (`json.dumps(..., sort_keys=True, separators=(",", ":"))`), закодированный в URL-safe base64 без `=` на конце.

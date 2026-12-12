@@ -197,7 +197,7 @@ QR отдаётся отдельным web view (например, `GET /users/p
 - `POST /users/api/v1/push-channel/confirm/` — `AllowAny`, без JWT, лимит 10 запросов/час на IP (`users/throttles.py`).
 - `GET /users/push-channel/qr/` — PNG для авторизованного владельца, заголовок `Cache-Control: no-store`; галочка больше не является условием показа (см. раздел 14).
 - Отличие от плана: `send_push_channel_control(user_id, control_type, push_topic=None)` принимает топик явно. Иначе отложенный `on_commit`-колбэк мог бы отправить `channel_disabled` в уже ротированный топик.
-- Endpoint в QR строится из `PUSH_CHANNEL_BASE_URL` (по умолчанию `https://burm-server.com`), что гарантирует HTTPS и разрешённый хост.
+- Endpoint в QR строится из `PUSH_CHANNEL_BASE_URL` (по умолчанию `https://194.58.223.7`) — это `server_name` nginx и хост TLS-сертификата. Домен `burm-server.com` не резолвится, хотя и остаётся в whitelist MobileGateway.
 - Зависимость `qrcode` добавлена в `pyproject.toml` и lock-файл.
 - Проверки: `ruff check .`, `poetry run pytest -q` (106 passed), `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate` — зелёные. AST-аудит docstrings новых функций/классов — без пропусков.
 
