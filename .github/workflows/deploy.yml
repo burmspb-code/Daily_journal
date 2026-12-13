@@ -1,9 +1,8 @@
 name: Build and Deploy CI/CD
 
 on:
-  push:
-    branches:
-      - main  # Или master, если ваша главная ветка называется master
+  # Автодеплой по push временно отключён: деплой выполняется вручную.
+  workflow_dispatch:
 
 jobs:
   build-and-push:
