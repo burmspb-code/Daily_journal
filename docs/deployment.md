@@ -14,7 +14,7 @@
 - БД: отдельный контейнер `postgres:16` (сервис `db`), `DB_HOST=db`, дамп 16-й версии с VPS ресторится напрямую; порт 5432 наружу не публикуется.
 - Вход: `https://journal.mibdev.crazedns.ru` → CrazeDNS → `mib-server:2285` → `127.0.0.1:8080`; TLS снимает CrazeDNS, compose-nginx работает по HTTP.
 - Деплой выполнен 13.12; ход и проверки — в MIB_server `docs/journal-deploy-commands.md`.
-- При изменении `.env` нужен `docker compose --env-file .env -f docker-compose.mib.yml up -d --force-recreate`, обычный `restart` не перечитывает env_file; `PUSH_CHANNEL_BASE_URL` должен быть отдельной строкой (иначе портится ключ подписи). VPS продолжает использовать `docker-compose.prod.yml` и не меняется.
+- При изменении `.env` нужен `docker compose --env-file .env -f docker-compose.mib.yml up -d --force-recreate`, обычный `restart` не перечитывает env_file; `PUSH_CHANNEL_BASE_URL` должен быть отдельной строкой (иначе портится ключ подписи). После пересоздания `web` обязательно `docker compose ... restart nginx` — иначе compose-nginx использует старый IP и отдаёт `502`. VPS продолжает использовать `docker-compose.prod.yml` и не меняется.
 
 ## База данных на VPS
 
