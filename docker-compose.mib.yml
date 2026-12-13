@@ -155,7 +155,7 @@ services:
         max-size: "50m"
         max-file: "3"
     ports:
-      # Публичный вход только через системный nginx mib-server:2283.
+      # Публичный вход только через системный nginx mib-server:2285.
       - "127.0.0.1:8080:80"
     volumes:
       - ./nginx-mib:/etc/nginx/conf.d

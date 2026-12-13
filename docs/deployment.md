@@ -3,7 +3,7 @@
 ## VPS
 
 - Публичный адрес: `194.58.223.7`. Прямой вход по SSH `root@194.58.223.7 -p 2222` с 08.12.2026 не работает (tcp timeout).
-- Рабочий вход (с 08.12.2026): через Tailscale, `ssh -p 2222 root@100.75.85.13`, ключ `~/.ssh/id_ed25519`. Узел `vps-alarm`; `mib` (`100.104.189.111`) — второй сервер развёртывания, туда переносится проект Daily Journal в `/opt/daily_journal` (конфиг подготовлен, деплой не выполнялся). Чеклист — в MIB_server `docs/topics/daily-journal.md`.
+- Рабочий вход (с 08.12.2026): через Tailscale, `ssh -p 2222 root@100.75.85.13`, ключ `~/.ssh/id_ed25519`. Узел `vps-alarm`; `mib` (`100.104.189.111`) — второй сервер развёртывания, проект Daily Journal развёрнут в `/opt/daily_journal` 13.12 (чистая БД). Ход и проверки — в MIB_server `docs/journal-deploy-commands.md`.
 - Каталог проекта: `/opt/daily_journal`.
 - Compose: `docker compose -f docker-compose.prod.yml ...`; сервисы `web`, `celery`, `celery-beat`, `redis`.
 - nginx: `server_name 194.58.223.7`; сертификат Let's Encrypt только на IP, отдельного домена у приложения нет.
