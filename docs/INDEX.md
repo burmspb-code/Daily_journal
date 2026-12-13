@@ -8,9 +8,9 @@
 - Отправка почты только через Django `EMAIL_BACKEND` / Яндекс SMTP (`smtp.yandex.ru:465`, SSL). Brevo, `django-anymail` и Cloud Function удалены осознанно.
 - Статус напоминания сбрасывается в «Создана» только при изменении или удалении `reminder_at`. Правка названия, комментария и периодичности статус не трогает.
 - Ответы пользователю — на русском языке.
-- Две площадки развёртывания: VPS `root@194.58.223.7 -p 2222`, проект в `/opt/daily_journal`, compose `docker-compose.prod.yml` (сейчас рабочая); `mib-server` (`ssh mib`), проект в `/opt/daily_journal`, compose `docker-compose.mib.yml` и `nginx-mib/nginx.conf` (целевая, конфиг подготовлен, деплой не выполнялся). Публичный адрес на mib-server — `https://journal.mibdev.crazedns.ru` (CrazeDNS → `:2283` → `127.0.0.1:8080`).
+- Две площадки развёртывания: VPS `root@194.58.223.7 -p 2222`, проект в `/opt/daily_journal`, compose `docker-compose.prod.yml` (сейчас рабочая); `mib-server` (`ssh mib`), проект в `/opt/daily_journal`, compose `docker-compose.mib.yml` и `nginx-mib/nginx.conf` (деплой выполнен 13.12, база чистая). Публичный адрес на mib-server — `https://journal.mibdev.crazedns.ru` (CrazeDNS → `:2285` → `127.0.0.1:8080`).
 - Python 3.14 и `requires-python = ">=3.14,<3.15"` — корректны, менять не нужно.
-- QR push-канала: endpoint только HTTPS с хоста из whitelist MobileGateway. Сейчас рабочий хост — `194.58.223.7` (`server_name` nginx и сертификат); `burm-server.com` в whitelist есть, но не резолвится. Для mib-server запланирован хост `journal.mibdev.crazedns.ru` (`PUSH_CHANNEL_BASE_URL` уже переведён на него) — перед деплоем его нужно добавить в whitelist приложения. Новый хост всегда сначала добавляется в whitelist.
+- QR push-канала: endpoint только HTTPS с хоста из whitelist MobileGateway. Сейчас рабочий хост — `194.58.223.7` (`server_name` nginx и сертификат); `burm-server.com` в whitelist есть, но не резолвится. На mib-server используется хост `journal.mibdev.crazedns.ru` (`PUSH_CHANNEL_BASE_URL` задан в `.env`). Whitelist хостов в MobileGateway снят 13.12 — добавлять новый хост больше не нужно; подлинность конверта проверяется подписью Ed25519 (`kid=mg1`).
 - Не предлагать автоматическую очистку данных пользователя; решение по лимитам задач и закладок остаётся за ним.
 
 ## Карта документации

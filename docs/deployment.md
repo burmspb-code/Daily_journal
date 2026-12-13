@@ -12,8 +12,9 @@
 
 - Проект в `/opt/daily_journal`; compose: `docker-compose.mib.yml`; nginx: `nginx-mib/nginx.conf`.
 - БД: отдельный контейнер `postgres:16` (сервис `db`), `DB_HOST=db`, дамп 16-й версии с VPS ресторится напрямую; порт 5432 наружу не публикуется.
-- Вход: `https://journal.mibdev.crazedns.ru` → CrazeDNS → `mib-server:2283` → `127.0.0.1:8080`; TLS снимает CrazeDNS, compose-nginx работает по HTTP.
-- Конфиг подготовлен, деплой не выполнялся; чеклист — в MIB_server `docs/topics/daily-journal.md`. VPS продолжает использовать `docker-compose.prod.yml` и не меняется.
+- Вход: `https://journal.mibdev.crazedns.ru` → CrazeDNS → `mib-server:2285` → `127.0.0.1:8080`; TLS снимает CrazeDNS, compose-nginx работает по HTTP.
+- Деплой выполнен 13.12; ход и проверки — в MIB_server `docs/journal-deploy-commands.md`.
+- При изменении `.env` нужен `docker compose --env-file .env -f docker-compose.mib.yml up -d --force-recreate`, обычный `restart` не перечитывает env_file; `PUSH_CHANNEL_BASE_URL` должен быть отдельной строкой (иначе портится ключ подписи). VPS продолжает использовать `docker-compose.prod.yml` и не меняется.
 
 ## База данных на VPS
 
@@ -44,7 +45,7 @@
   - `RUSTORE_PROJECT_ID=...`
   - `RUSTORE_SERVICE_TOKEN=...`
   - `RUSTORE_PUSH_TTL=1h` — время жизни пуша; без поля RuStore хранит сообщение до 4 недель.
-  - `PUSH_CHANNEL_BASE_URL` — HTTPS-хост для endpoint в QR. На VPS это `https://194.58.223.7` (`server_name` nginx и хост сертификата); домен `burm-server.com` в whitelist MobileGateway сейчас **не резолвится**. Для mib-server адрес `https://journal.mibdev.crazedns.ru` — до деплоя добавить его в whitelist приложения.
+  - `PUSH_CHANNEL_BASE_URL` — HTTPS-хост для endpoint в QR. На VPS это `https://194.58.223.7` (`server_name` nginx и хост сертификата); домен `burm-server.com` в whitelist MobileGateway сейчас **не резолвится**. На mib-server адрес `https://journal.mibdev.crazedns.ru`; whitelist хостов в MobileGateway снят 13.12, добавлять его не нужно.
   - `PUSH_CHANNEL_SIGNING_KEY` — приватный Ed25519-ключ в base64 PEM для подписи QR/ссылок. Секрет, только на сервере, в git не коммитится.
   - `PUSH_CHANNEL_KEY_ID=mg1` — идентификатор ключа в поле `kid` конверта; публичный ключ с этим `kid` уже вшит в MobileGateway.
 - Миграции: `users/0009` (поля `push_topic`/`push_activation_code`/`push_confirmed_at`, удаление `RustoreDevice`, генерация каналов для существующих пользователей), `daily/0020` (удаление `PeriodicTask` реконсиляции). Расписание хранится в БД (`DatabaseScheduler`); проверить отсутствие старой задачи:
