@@ -1,6 +1,6 @@
 ---
 title: FCM
-status: active
+status: closed
 created: 2026-12-10
 ---
 
