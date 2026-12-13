@@ -7,3 +7,5 @@
 Чтобы выбрать другую тему: `/o/start` или `/o/switch [тема]`.
 
 Реестр: [docs/topics/INDEX.md](topics/INDEX.md)
+
+Слабая модель до /o/one-model: zai/glm-4.7-flash
