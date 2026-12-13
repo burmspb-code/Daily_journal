@@ -1,6 +1,6 @@
 ---
 description: Завершение темы — карточка, связи, проверки и коммит
-model: zai/glm-4.7-flash
+model: opencode/hy4-flash-free
 ---
 
 Выполни сценарий «`/o/finish`» из `docs/workflow.md`: обнови карточку текущей темы, проверь `git diff --name-only` и добавь связи, обнови реестр, запусти `ruff check .` и сделай коммит `[тема] кратко`.
