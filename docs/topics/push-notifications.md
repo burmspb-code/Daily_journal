@@ -8,20 +8,28 @@ created: 2026-12-15
 Подключить push-уведомления в Daily Journal для мобильных пользователей.
 
 ## Решено
-Пока не зафиксировано. Базовая схема уже реализована в закрытой теме FCM: RuStore Push с QR-активацией канала в MobileGateway, секретный топик и подпись конверта Ed25519.
+- Переход на конверт v4 (`MIB_server/docs/push-channel-envelope-v4.md`): QR/ссылка несут подписанную заявку без секрета — `request_id`, `expires_at` (TTL 170 с), `cert` + `cert_sig`, `sig`; `code`, `sender`, `push_topic`, `wait_*` из артефакта убираются.
+- Границы: только Daily Journal. MobileGateway и identity-сервис не меняются (сервис уже развёрнут и проверен).
+- Ключ провайдера: приватный Ed25519 из `C:\secure\daily-journal-sign-1.key` (32 байта, только у владельца, в git не попадает), записан в локальный `.env` как `PUSH_CHANNEL_SIGNING_KEY` в base64 PEM. Публичная часть и `cert_sig` — из `C:\My_projects\MIB_server\docs\daily-journal-push-cert.json`: `provider=daily_journal`, `kid=dj-sign-1`, `pub_key=VrDBUleMZR2Z0nInVAIKQ6ZdC85Yi5nPqMJNFWrK4Cg`, `expires_at=2027-12-15T00:00:00Z`. Подпись cert проверена вшитым root-ключом (`xcQe-…`), приватный ключ соответствует pub_key.
+- Endpoint: путь остаётся `/users/api/v1/push-channel/confirm/`, меняется только протокол (вместо `{"code": ...}` — `request_id` + удостоверение + proof, подписанный ответ). Хост — из `PUSH_CHANNEL_BASE_URL`, например `https://journal.mibdev.crazedns.ru/users/api/v1/push-channel/confirm/` (укороченный путь в примере v4-доки — ошибка, пользователь исправляет документацию).
+- Все каналы v3 обнуляются/ротируются: старые коды не работают, пользователи подключаются заново по v4.
+- Привязка: `request_id → аккаунт` в БД, заявку выдаёт только авторизованный пользователь; удостоверение устройства проверяется на подлинность без сверки `device_id` (в нём нет `account_id`).
+- Smoke: реальный enrollment-код не нужен — проверка юнит-тестами с подписанными фикстурами.
+- Identity-сервис: `https://identity.mibdev.crazedns.ru`, root и intermediate `iss-1` (`y4vI2V9…`) опубликованы, проверка удостоверений локальная, без обращения к сервису.
 
 ## Сделано
 - Новая тема создана 15.12.2026.
 - Изучена текущая схема подключения push: сервер не хранит токены, выдаёт секретный `push_topic` (`dj_<hash>`) и многоразовый код; MobileGateway сканирует подписанный Ed25519 QR/ссылку, вызывает `confirm/` и подписывается через RuStore SDK сам.
 - Изучены API `confirm/`, `connect/`, `status/`, `disconnect/`, генерация QR (`users/push_channel.py`), публикация напоминаний и `channel_disabled` через Topics API (`daily/tasks.py`, `users/rustore_topics.py`), UI-логика окна на 180 секунд с опросом каждые 2,5 с (`profile.js`).
 - Изучена спецификация v4 (`MIB_server/docs/push-channel-envelope-v4.md`), инструкция Identity Service и руководство для потребителей, а также серверная документация `identity-service.txt`: сервис развёрнут на `https://identity.mibdev.crazedns.ru`, root и intermediate (`iss-1`) опубликованы и проверены, E2E-потоки enroll/renew/pair/revoke проходят; сервис не знает форматы конвертов приложений.
-- 15.12.2026 подготовлен боевой `cert`/`cert_sig` провайдера `daily_journal`, `kid=dj-sign-1`: публичная часть — `MIB_server/docs/daily-journal-push-cert.json`, приватный ключ провайдера — у администратора вне репозиториев, передаётся в Daily Journal по защищённому каналу. Тестовый конверт v4 с этим сертификатом проходит проверку реального парсера MobileGateway.
+- 15.12.2026 подготовлен боевой `cert`/`cert_sig` провайдера `daily_journal`, `kid=dj-sign-1`: публичная часть — `MIB_server/docs/daily-journal-push-cert.json`, приватный ключ провайдера записан в локальный `.env` в base64 PEM. Тестовый конверт v4 с этим сертификатом проходит проверку реального парсера MobileGateway.
+- **Реализовано:** конверт v4 и протокол подтверждения в Daily Journal. Новые модели `PushChannelRequest`/`IdentityNonce`, локальная проверка identity (`users/identity.py`), подпись конверта и ответа, `confirm/` с proof и 409 на повтор, PeriodicTask обновления доверия, миграции `users/0010`/`0011` и `daily/0021`, push без `sender` в `data`. Документация (`fcm-plan.md`, `mobilegateway.md`, `deployment.md`, `.env.sample`) обновлена. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 109 passed.
 
 ## Блокировка
-`cert` + `cert_sig` провайдера готовы (см. `MIB_server/docs/daily-journal-push-cert.json`, `kid=dj-sign-1`). Осталось согласовать endpoint и хост подтверждения, границы работ (только Daily Journal или также MobileGateway и identity-сервис), судьбу каналов v3 и привязку `request_id` к аккаунту; получить приватный ключ провайдера от администратора. Адрес identity-сервиса, root-ключ и intermediate (`iss-1`) уже известны, сервис развёрнут и проверен.
+Нет. Все вводные получены: приватный ключ записан в локальный `.env`, endpoints и протокол согласованы, границы — только Daily Journal.
 
 ## Следующий шаг
-Получить минимальный набор данных (п.1, п.3, п.5 из запроса) и спроектировать изменения Daily Journal под v4.
+Деплой на VPS/mib по `docs/deployment.md`: применить миграции, пересоздать `web`/`celery`/`celery-beat`, проверить PeriodicTask доверия и провести smoke по `docs/mobilegateway.md` с реальным устройством.
 
 ## Файлы
 - `docs/fcm-plan.md`, `docs/mobilegateway.md`, `docs/deployment.md`, `docs/decisions.md`

@@ -88,9 +88,14 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class PushChannelConfirmSerializer(serializers.Serializer):
-    """Сериализатор подтверждения кода активации push-канала."""
+    """Сериализатор proof подтверждения заявки v4 от MobileGateway."""
 
-    code = serializers.CharField(max_length=64, trim_whitespace=True)
+    request_id = serializers.CharField(max_length=128, trim_whitespace=True)
+    device_id = serializers.CharField(max_length=128, trim_whitespace=True)
+    identity = serializers.JSONField()
+    timestamp = serializers.CharField(max_length=64, trim_whitespace=True)
+    nonce = serializers.CharField(max_length=128, trim_whitespace=True)
+    sig = serializers.CharField(max_length=256, trim_whitespace=True)
 
 
 class EmailVerificationSerializer(serializers.Serializer):

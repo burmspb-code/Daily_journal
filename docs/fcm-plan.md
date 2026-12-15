@@ -213,3 +213,14 @@ QR отдаётся отдельным web view (например, `GET /users/p
 - Второй способ: `GET /users/push-channel/link/?d=<base64url конверта>`; приложение декодирует `d` и использует тот же обработчик `push_channel_confirm`. Страница в браузере показывает тот же QR.
 - «Отмена» в модалке только закрывает её; для отключения есть отдельная кнопка, которая очищает код и отправляет `channel_disabled`. Следующее подключение создаёт новый канал.
 - Контракт для разработчиков MobileGateway обновлён в `docs/mobilegateway.md`.
+
+## 15. Переход на конверт v4 (15.12.2026)
+
+Серверная часть Daily Journal переведена на конверт v4 (`C:\My_projects\MIB_server\docs\push-channel-envelope-v4.md`):
+
+- QR и ссылка больше не несут секрета: вместо `code`, `sender`, `push_topic`, `wait_*` в них лежит подписанная заявка (`v=4`, `provider`, `endpoint`, `request_id`, `expires_at` с TTL 170 с), публичный `cert` провайдера (`kid=dj-sign-1`) и две подписи: `cert_sig` офлайн root-ключом и `sig` конверта ключом провайдера.
+- Endpoint остаётся `/users/api/v1/push-channel/confirm/`, хост — из `PUSH_CHANNEL_BASE_URL`. Изменён только протокол: запрос несёт `request_id` и proof с удостоверением устройства (`device_id`, `identity`, `timestamp`, `nonce`, `sig`), ответ подписан ключом провайдера и содержит `push_topic` и `sender`. Повтор заявки — 409.
+- Удостоверение устройства проверяется локально по root → intermediate → identity и кэшу отзывов; identity-сервис в момент подтверждения не вызывается. intermediate и отзывы обновляет PeriodicTask `daily.tasks.refresh_identity_trust`; `IDENTITY_ISSUER_SIG` служит fallback до первой загрузки кэша.
+- Модели `PushChannelRequest` (заявка, связь с аккаунтом) и `IdentityNonce` (replay-защита), миграция `users/0011` обнуляет все каналы v3 — пользователи подключаются заново.
+- Push-сообщения больше не несут `sender` в `data`: канал ищется по `topic`, имя хранится в записи приложения. `channel_disabled` содержит `topic` + `provider`.
+- Тесты: 109 passed, `ruff check .` чисто.

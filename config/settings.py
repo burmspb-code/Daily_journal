@@ -64,6 +64,53 @@ PUSH_CHANNEL_SIGNING_KEY = os.getenv("PUSH_CHANNEL_SIGNING_KEY", "").strip()
 PUSH_CHANNEL_KEY_ID = os.getenv("PUSH_CHANNEL_KEY_ID", "mg1").strip()
 """Идентификатор ключа, попадающий в поле kid конверта."""
 
+# Конверт v4: публичный сертификат провайдера, подписанный офлайн root-ключом.
+# Значения не секрет — встраиваются в QR и ссылки, поэтому дефолт безопасен.
+PUSH_CHANNEL_CERT = {
+    "provider": "daily_journal",
+    "kid": "dj-sign-1",
+    "pub_key": "VrDBUleMZR2Z0nInVAIKQ6ZdC85Yi5nPqMJNFWrK4Cg",
+    "expires_at": "2027-12-15T00:00:00Z",
+}
+"""Публичный сертификат ключа провайдера для конверта v4."""
+
+PUSH_CHANNEL_CERT_SIG = (
+    "zhDHELdNt8kQ-my2Os1ALEDXv0GJamYCUDOdtlO2VsmpgiyZNz3Tm1z0zP4EvTjhKpLO1o1D_Z1iqIzRh2kTDw"
+)
+"""Подпись сертификата провайдера офлайн root-ключом."""
+
+# Identity Service: якорь доверия и опубликованный intermediate.
+# Проверка удостоверений локальная, без обращения к сервису в момент запроса.
+IDENTITY_ROOT_KEY = os.getenv(
+    "IDENTITY_ROOT_KEY", "xcQe-5ODL-_RohRyVa6JUKNtC8GHnrBfrdSoJTQdOUs"
+).strip()
+"""Публичный root-ключ Identity Service, вшитый в приложения."""
+
+IDENTITY_ISSUER_KID = os.getenv("IDENTITY_ISSUER_KID", "iss-1").strip()
+"""Поддерживаемый kid intermediate-ключа."""
+
+IDENTITY_ISSUER_PUB_KEY = os.getenv(
+    "IDENTITY_ISSUER_PUB_KEY", "y4vI2V9LpgB54pNFTpLnIxIJcyquTIBpQ3rxg5IEcLE"
+).strip()
+"""Публичный intermediate-ключ для локальной проверки удостоверений."""
+
+IDENTITY_ISSUER_SIG = os.getenv(
+    "IDENTITY_ISSUER_SIG",
+    "1ilWA4caRE8i3jsGWB7F9KFw-YYYs0raAwzBNO5TOgwDtUaXAR-FtyhznGt_T8W-DsSgZaK-w2v1aAkx15tCBw",
+).strip()
+"""Подпись intermediate-документа root-ключом (fallback до обновления кэша)."""
+
+IDENTITY_KEYS_URL = os.getenv(
+    "IDENTITY_KEYS_URL", "https://identity.mibdev.crazedns.ru"
+).strip().rstrip("/")
+"""Базовый адрес identity-сервиса для публикации ключей."""
+
+IDENTITY_REVOCATIONS_URL = os.getenv(
+    "IDENTITY_REVOCATIONS_URL",
+    "https://identity.mibdev.crazedns.ru/identity/revocations",
+).strip().rstrip("/")
+"""Адрес подписанного списка отзывов для фонового обновления кэша."""
+
 # Список хостов задаётся через .env, например:
 # ALLOWED_HOSTS=localhost,127.0.0.1,example.com
 # Пустое значение трактуется как «не задано» — подставляются локальные хосты,

@@ -25,7 +25,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
-from .exceptions import InvalidActivationCode
+from .exceptions import InvalidActivationCode, InvalidIdentityProof, InvalidPushRequest, PushRequestConflict
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
 from .models import CustomUser
 from .push_channel import (
@@ -39,6 +39,7 @@ from .push_channel import (
     link_payload_url,
     qr_payload,
     qr_png,
+    signed_confirm_response,
     start_connection,
 )
 from .serializers import (
@@ -226,7 +227,7 @@ class PushChannelLinkView(View):
             "users/push_channel_link.html",
             {
                 "qr_image_uri": image_uri,
-                "sender": payload["payload"]["sender"],
+                "sender": SENDER_NAME,
                 "wait_seconds": WAIT_SECONDS,
                 "share_url": link_payload_url(payload),
             },
@@ -370,28 +371,36 @@ class UserMeAPIView(RetrieveUpdateDestroyAPIView):
 
 
 @extend_schema(
-    summary="Подтверждение канала MobileGateway",
+    summary="Подтверждение канала MobileGateway (v4)",
     description=(
-        "Принимает код активации из QR-кода и возвращает секретный топик RuStore "
-        "вместе с именем отправителя. JWT не требуется: секретом является код."
+        "Принимает подписанную заявку request_id и proof удостоверения устройства. "
+        "Возвращает подписанный ответ с секретным топиком RuStore и sender. "
+        "JWT не требуется: подлинность подтверждается удостоверением и proof."
     ),
     request=PushChannelConfirmSerializer,
     responses={
         200: inline_serializer(
             name="PushChannelConfirmSuccessResponse",
             fields={
-                "detail": serializers.CharField(default="Канал подтверждён."),
+                "v": serializers.IntegerField(),
+                "provider": serializers.CharField(),
                 "push_topic": serializers.CharField(),
                 "sender": serializers.CharField(),
+                "request_id": serializers.CharField(),
+                "issued_at": serializers.CharField(),
+                "sig": serializers.CharField(),
             },
         ),
-        400: OpenApiResponse(description="Неверный или отозванный код активации."),
+        400: OpenApiResponse(description="Неизвестная или истёкшая заявка."),
+        401: OpenApiResponse(description="Недействительное удостоверение или proof."),
+        403: OpenApiResponse(description="Устройство отозвано."),
+        409: OpenApiResponse(description="Заявка уже использована."),
         429: OpenApiResponse(description="Превышен лимит попыток подтверждения."),
     },
     tags=["Уведомления"],
 )
 class PushChannelConfirmAPIView(APIView):
-    """API подтверждения кода активации push-канала для MobileGateway."""
+    """API подтверждения заявки v4 для MobileGateway."""
 
     permission_classes = (AllowAny,)
     authentication_classes: ClassVar[tuple] = ()
@@ -399,21 +408,26 @@ class PushChannelConfirmAPIView(APIView):
     serializer_class = PushChannelConfirmSerializer
 
     def post(self, request, *_, **__):
-        """Подтверждает код и возвращает топик с именем отправителя."""
+        """Проверяет proof и возвращает подписанный ответ с топиком."""
         serializer = PushChannelConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        proof = {
+            key: data[key]
+            for key in ("device_id", "identity", "timestamp", "nonce", "sig")
+        }
 
         try:
-            push_topic, sender = confirm_channel(serializer.validated_data["code"])
-        except InvalidActivationCode as e:
+            push_topic, _ = confirm_channel(data["request_id"], proof)
+        except InvalidPushRequest as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except (InvalidIdentityProof, InvalidActivationCode) as e:
+            return Response({"detail": str(e)}, status=status.HTTP_401_UNAUTHORIZED)
+        except PushRequestConflict as e:
+            return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
 
         return Response(
-            {
-                "detail": "Канал подтверждён.",
-                "push_topic": push_topic,
-                "sender": sender,
-            },
+            signed_confirm_response(data["request_id"], push_topic),
             status=status.HTTP_200_OK,
         )
 
