@@ -78,21 +78,15 @@ trusted_device_id = models.CharField(
 
 Миграция: `python manage.py makemigrations users && python manage.py migrate`.
 
-### 4.2. В-binding заявки
+### 4.2. Проверка поля при формировании QR
 
-В `PushChannelRequest` добавить поле:
-
-```python
-device_id = models.CharField(max_length=64, blank=True, verbose_name="Устройство заявки")
-```
+`PushChannelRequest` **не меняется** — поле `device_id` в заявку не добавляется. Сверка идёт с текущим значением `user.trusted_device_id` в момент подтверждения (решение пользователя: проверка поля происходит только при формировании QR; если пользователь изменил и сохранил поле в другой момент, подписка не пройдёт — он может сгенерировать QR заново).
 
 `create_request(user)` должно:
 
-1. проверить, что `user.trusted_device_id` заполнен; если нет — вернуть понятную ошибку «Сначала укажите device_id в настройках» и **не создавать QR**;
-2. записать `device_id=user.trusted_device_id` в заявку;
-3. оставить TTL 170 секунд и одноразовость `request_id` без изменений.
-
-Привязка к заявке важна: если пользователь сменит `trusted_device_id`, пока QR ещё жив, старый QR не сработает.
+1. проверить, что `user.trusted_device_id` заполнен и соответствует `^dev_[0-9a-f]{32}$` ( `normalize_device_id()` из раздела 3 ); если нет — вернуть понятную ошибку «Сначала укажите device_id в настройках» и **не создавать QR**;
+2. оставить TTL 170 секунд и одноразовость `request_id` без изменений;
+3. не накладывать валидатор формата на модель — поле редактируется свободно, проверка выполняется только здесь.
 
 ### 4.3. Критическая проверка в `confirm_channel()`
 
@@ -104,7 +98,7 @@ device_id = models.CharField(max_length=64, blank=True, verbose_name="Устро
 identity = proof["identity"]
 if identity.get("device_id") != device_id:
     raise InvalidIdentityProof("Удостоверение выдано другому устройству")
-if device_id != request.device_id or device_id != user.trusted_device_id:
+if device_id != user.trusted_device_id:
     raise PushDeviceNotAllowed("Устройство не доверенное")
 ```
 
@@ -115,7 +109,7 @@ if device_id != request.device_id or device_id != user.trusted_device_id:
 3. `timestamp` в окне ±300 с (уже есть);
 4. `nonce` одноразовый (уже есть);
 5. `identity.device_id == proof.device_id` — **новое**;
-6. `proof.device_id == request.device_id == user.trusted_device_id` — **новое**;
+6. `proof.device_id == user.trusted_device_id` — **новое**, сверка с текущим значением поля аккаунта;
 7. только после этого — атомарная пометка `used_at` и выдача топика.
 
 ### 4.4. Коды ошибок
@@ -140,7 +134,11 @@ MobileGateway показывает detail пользователю как ест
 - **постановка галочки** → `start_connection(user)`: если статус `off` и топик есть — `rotate_channel(user)` (новый топик, сброс `push_confirmed_at`, удаление заявок), затем `create_request(user)`;
 - успешный `confirm` → `fcm_notifications=True`, `push_confirmed_at=now`, вернуть новый топик.
 
-Дополнительно (уточнить у пользователя): при изменении `trusted_device_id` тоже ротировать канал, чтобы старое устройство сразу потеряло подписку. Пока в инструкции это помечено как открытый пункт.
+Принятые решения пользователя:
+
+- при изменении `trusted_device_id` **ротацию канала не делать** (решение 1);
+- поле можно редактировать в любой момент, включая активную подписку; валидность проверяется только при формировании QR. Если пользователь сменил и сохранил `device_id` после генерации QR, подтверждение с этим QR вернёт `device_not_allowed` — пользователь генерирует QR заново (решение 2);
+- историю предыдущих `device_id` не хранить (решение 3).
 
 ### 4.6. What НЕ меняется
 
@@ -151,7 +149,8 @@ MobileGateway показывает detail пользователю как ест
 ## 5. Тесты для Daily Journal
 
 - `create_request` с пустым `trusted_device_id` → ошибка `device_id_required`, заявка не создана.
-- `create_request` заполняет `device_id` из аккаунта.
+- `create_request` не меняет `PushChannelRequest`, но требует валидный `trusted_device_id` в аккаунте.
+- Если пользователь сменил `trusted_device_id` после генерации QR, confirm того же `request_id` → 403 `device_not_allowed`, заявка не помечается использованной.
 - `confirm_channel` с чужим `device_id` → 403 `device_not_allowed`, заявка **не помечается использованной** (мошенник не должен сжигать QR жертвы).
 - `confirm_channel` с подменённым `identity.device_id` → 403 `identity_mismatch`.
 - `confirm_channel` с совпадающим `device_id` → успех, топик выдан, `fcm_notifications=True`.
@@ -177,8 +176,8 @@ MobileGateway показывает detail пользователю как ест
 6. Снятие галочки → пуши приходят в старый топик перестают, приходит `channel_disabled`.
 7. Повторное включение → новый топик, новый QR, старый канал удалён в клиенте.
 
-## 8. Открытые вопросы
+## 8. Зафиксированные решения по открытым вопросам
 
-1. Ротировать ли канал при смене `trusted_device_id` без снятия галочки?
-2. Разрешать ли редактирование поля, когда подписка активна, или только после её отключения?
-3. Нужно ли хранить историю предыдущих `device_id` для аудита?
+1. Ротация канала при смене `trusted_device_id` без снятия галочки — **не делать**.
+2. Поле редактируется в любой момент; валидность проверяется только при формировании QR. Смена поля после генерации QR ломает подтверждение — пользователь генерирует QR заново.
+3. Историю предыдущих `device_id` **не хранить**.
