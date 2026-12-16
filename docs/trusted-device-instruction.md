@@ -140,9 +140,26 @@ MobileGateway показывает detail пользователю как ест
 - поле можно редактировать в любой момент, включая активную подписку; валидность проверяется только при формировании QR. Если пользователь сменил и сохранил `device_id` после генерации QR, подтверждение с этим QR вернёт `device_not_allowed` — пользователь генерирует QR заново (решение 2);
 - историю предыдущих `device_id` не хранить (решение 3).
 
-### 4.6. What НЕ меняется
+### 4.6. Подтверждённый вариант A: подписанный QR
 
-- Формат конверта v4, `cert`/`cert_sig`, root-подпись, endpoint — остаются как есть.
+Пользователь подтвердил **вариант A**: QR остаётся подписанным, `endpoint` передаётся внутри подписанного конверта и защищён подписью `sig`. Фиксировать адрес в MobileGateway (pinning) и убирать `cert`/`cert_sig` **не нужно** — подмена endpoint в таком конверте невозможна без нарушения подписи.
+
+Ключи Daily Journal и их размещение:
+
+| Ключ / параметр | Где лежит | Секрет | Роль |
+|---|---|---|---|
+| `PUSH_CHANNEL_SIGNING_KEY` | `.env`, base64 PEM Ed25519 | да | подписывает QR-конверт и ответ подтверждения |
+| `PUSH_CHANNEL_CERT`, `PUSH_CHANNEL_CERT_SIG` | константы в `config/settings.py` | нет | публичный сертификат `dj-sign-1` и его root-подпись |
+| `IDENTITY_ROOT_KEY`, `IDENTITY_ISSUER_*`, `IDENTITY_KEYS_URL`, `IDENTITY_REVOCATIONS_URL` | дефолты в `settings.py`, переопределяются через `.env` | нет | якоря доверия для проверки удостоверения устройства |
+| `RUSTORE_PROJECT_ID`, `RUSTORE_SERVICE_TOKEN`, `RUSTORE_PUSH_TTL` | `.env` | да | публикация пуша через Topics API |
+| `PUSH_CHANNEL_BASE_URL` | `.env` | нет | отсюда строится `endpoint` внутри QR |
+| `PUSH_CHANNEL_KEY_ID` | `.env` | нет | в v4 не используется, `kid` берётся из `cert` |
+
+Root-приватного ключа в `.env` нет — он хранится офлайн и использовался только для создания `PUSH_CHANNEL_CERT_SIG`. При ротации ключа провайдера нужно одновременно заменить `PUSH_CHANNEL_SIGNING_KEY` в `.env` и перевыпустить `PUSH_CHANNEL_CERT`/`PUSH_CHANNEL_CERT_SIG` в `settings.py`, иначе MobileGateway отвергнет подпись.
+
+### 4.7. Что НЕ меняется
+
+- Формат конверта v4, `cert`/`cert_sig`, root-подпись, endpoint внутри QR — остаются как есть.
 - Identity Service в этом потоке участвует только тем, что выдаёт удостоверение устройства; новых эндпоинтов в нём не нужно.
 - `sender`, `push_topic`, `channel_disabled`, подписка RuStore — без изменений.
 
