@@ -24,6 +24,7 @@
 | `docs/topics/INDEX.md` | выбор и переключение тем |
 | `docs/deployment.md` | VPS, SMTP, БД, RuStore Push, тикет AdminVPS |
 | `docs/fcm-plan.md` | подробный план перехода на QR-активацию канала MobileGateway |
+| `docs/trusted-device-instruction.md` | требование по привязке push-канала к доверенному устройству |
 | `docs/mobilegateway.md` | контракт и инструкция для разработчика отдельного приложения MobileGateway |
 | `docs/trusted-device-instruction.md` | требование: привязка push-канала к доверенному device_id пользователя |
 | `docs/decisions.md` | почему приняты те или иные решения |

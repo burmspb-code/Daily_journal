@@ -21,6 +21,7 @@ from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
@@ -33,6 +34,8 @@ from users.constants import (
     ACTIVATION_RESEND_DAILY_LIMIT,
     ACTIVATION_RESEND_WINDOW,
 )
+from users.device_id import normalize_device_id
+from users.exceptions import DeviceIdRequired
 from users.models import CustomUser, PushChannelRequest
 from users.push_channel import (
     apply_notifications_change,
@@ -564,7 +567,16 @@ def identity_env(settings):
     return IdentityEnv(root, issuer, device, issuer_doc)
 
 
-def make_identity(env: IdentityEnv, device_id: str = "dev_test") -> dict:
+TRUSTED_DEVICE_ID = "dev_" + "a" * 32
+
+
+def set_trusted_device(user, device_id: str = TRUSTED_DEVICE_ID) -> None:
+    """Устанавливает пользователю валидный device_id."""
+    user.trusted_device_id = device_id
+    user.save(update_fields=["trusted_device_id"])
+
+
+def make_identity(env: IdentityEnv, device_id: str = TRUSTED_DEVICE_ID) -> dict:
     """Выдаёт подписанное удостоверение тестового устройства."""
     future = (timezone.now() + timedelta(days=1)).isoformat().replace("+00:00", "Z")
     return _sign(
@@ -597,10 +609,12 @@ def make_proof(env: IdentityEnv, identity: dict, *, nonce: str | None = None) ->
 
 def confirm_request(user, env: IdentityEnv, *, request=None, proof=None):
     """Отправляет валидный запрос подтверждения v4 через API."""
+    if not user.trusted_device_id:
+        set_trusted_device(user)
     if request is None:
         request = create_request(user)
     if proof is None:
-        proof = make_proof(env, make_identity(env))
+        proof = make_proof(env, make_identity(env, user.trusted_device_id))
     return APIClient().post(
         reverse("users:api_push_channel_confirm"),
         {"request_id": request.request_id, **proof},
@@ -628,6 +642,7 @@ def test_generate_channel_is_idempotent():
 def test_qr_envelope_v4_has_no_secret_and_is_signed():
     """Конверт v4 подписан, не несёт секретов и содержит сертификат."""
     user = make_user("qr-owner", "qr-owner@example.com")
+    set_trusted_device(user)
     generate_channel(user)
 
     payload = qr_payload(user)
@@ -651,6 +666,7 @@ def test_qr_envelope_v4_has_no_secret_and_is_signed():
 def test_qr_envelope_signature_is_verifiable():
     """Подпись конверта проверяется и ломается при изменении поля."""
     user = make_user("sign-owner", "sign-owner@example.com")
+    set_trusted_device(user)
     generate_channel(user)
     payload = qr_payload(user)
     signature = urlsafe_b64decode(payload["sig"] + "=" * (-len(payload["sig"]) % 4))
@@ -680,6 +696,7 @@ def test_confirm_endpoint_returns_signed_response(identity_env):
     """Подтверждение v4 возвращает подписанный ответ с топиком."""
     user = make_user("confirm-api", "confirm-api@example.com")
     generate_channel(user)
+    set_trusted_device(user)
     request = create_request(user)
 
     response = confirm_request(user, identity_env, request=request)
@@ -708,6 +725,7 @@ def test_confirm_rejects_unknown_request_and_bad_proof(identity_env):
     """Неизвестная заявка — 400, неверная подпись proof — 401."""
     user = make_user("confirm-bad", "confirm-bad@example.com")
     generate_channel(user)
+    set_trusted_device(user)
 
     proof = make_proof(identity_env, make_identity(identity_env))
     response = APIClient().post(
@@ -715,7 +733,8 @@ def test_confirm_rejects_unknown_request_and_bad_proof(identity_env):
         {"request_id": "unknown", **proof},
         format="json",
     )
-    assert response.status_code == 400
+    assert response.status_code == 404
+    assert response.json()["error"] == "unknown_request"
     assert "push_topic" not in response.json()
 
     request = create_request(user)
@@ -731,10 +750,99 @@ def test_confirm_rejects_unknown_request_and_bad_proof(identity_env):
 
 
 @pytest.mark.django_db
+def test_create_request_requires_trusted_device_id():
+    """Без device_id QR не выдаётся и заявка не создаётся."""
+    user = make_user("no-device", "no-device@example.com")
+
+    with pytest.raises(DeviceIdRequired):
+        create_request(user)
+    assert not PushChannelRequest.objects.filter(user=user).exists()
+
+
+@pytest.mark.django_db
+def test_device_id_normalization():
+    """device_id приводится к нижнему регистру и проверяется по формату."""
+    assert normalize_device_id("  DEV_ABCDEF0123456789ABCDEF0123456789  ") == (
+        "dev_abcdef0123456789abcdef0123456789"
+    )
+    with pytest.raises(ValidationError):
+        normalize_device_id("dev_short")
+    with pytest.raises(ValidationError):
+        normalize_device_id("12345")
+
+
+@pytest.mark.django_db
+def test_confirm_rejects_untrusted_device_without_burning_request(identity_env):
+    """Чужое устройство получает 403, заявка остаётся пригодной."""
+    user = make_user("untrusted", "untrusted@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+
+    identity = make_identity(identity_env, "dev_" + "b" * 32)
+    response = confirm_request(user, identity_env, request=request, proof=make_proof(identity_env, identity))
+
+    assert response.status_code == 403
+    assert response.json() == {"error": "device_not_allowed", "detail": "Устройство не доверенное"}
+    request.refresh_from_db()
+    assert request.used_at is None
+    user.refresh_from_db()
+    assert user.fcm_notifications is False
+
+    # Та же заявка всё ещё работает для доверенного устройства.
+    assert confirm_request(user, identity_env, request=request).status_code == 200
+
+
+@pytest.mark.django_db
+def test_confirm_rejects_identity_mismatch(identity_env):
+    """Подмена identity.device_id даёт 403 identity_mismatch."""
+    user = make_user("id-mismatch", "id-mismatch@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+
+    identity = make_identity(identity_env, "dev_" + "c" * 32)
+    proof = _sign(
+        {
+            "device_id": TRUSTED_DEVICE_ID,
+            "identity": identity,
+            "timestamp": timezone.now().isoformat().replace("+00:00", "Z"),
+            "nonce": "nonce-mismatch-" + secrets.token_urlsafe(8),
+        },
+        identity_env.device,
+    )
+    response = confirm_request(user, identity_env, request=request, proof=proof)
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "identity_mismatch"
+    request.refresh_from_db()
+    assert request.used_at is None
+
+
+@pytest.mark.django_db
+def test_confirm_rejects_changed_trusted_device_after_qr(identity_env):
+    """Смена device_id после выдачи QR ломает подтверждение старым QR."""
+    user = make_user("changed-device", "changed-device@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+
+    set_trusted_device(user, "dev_" + "d" * 32)
+    proof = make_proof(identity_env, make_identity(identity_env, TRUSTED_DEVICE_ID))
+    response = confirm_request(user, identity_env, request=request, proof=proof)
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "device_not_allowed"
+    request.refresh_from_db()
+    assert request.used_at is None
+
+
+@pytest.mark.django_db
 def test_confirm_rejects_replayed_request_and_nonce(identity_env):
     """Повтор request_id даёт 409, повтор nonce — 401."""
     user = make_user("confirm-replay", "confirm-replay@example.com")
     generate_channel(user)
+    set_trusted_device(user)
     request = create_request(user)
     identity = make_identity(identity_env)
     proof = make_proof(identity_env, identity)
@@ -760,6 +868,7 @@ def test_confirm_endpoint_is_throttled(identity_env):
     """После десяти попыток с одного IP confirm отвечает 429."""
     user = make_user("throttled", "throttled@example.com")
     generate_channel(user)
+    set_trusted_device(user)
     cache.clear()
     cache.set("identity:issuer", identity_env.issuer_doc, 3600)
     url = reverse("users:api_push_channel_confirm")
@@ -768,7 +877,7 @@ def test_confirm_endpoint_is_throttled(identity_env):
         request = create_request(user)
         proof = make_proof(
             identity_env,
-            make_identity(identity_env, f"dev-throttled-{index}"),
+            make_identity(identity_env, TRUSTED_DEVICE_ID),
             nonce=f"nonce-throttled-{index}",
         )
         response = APIClient().post(
@@ -791,6 +900,7 @@ def test_request_expires_and_is_single_use(identity_env):
     """Истёкшая заявка не подтверждается, использованная — не переиспользуется."""
     user = make_user("expired-request", "expired-request@example.com")
     generate_channel(user)
+    set_trusted_device(user)
     request = create_request(user)
     request.expires_at = timezone.now() - timedelta(seconds=1)
     request.save(update_fields=["expires_at"])
@@ -809,6 +919,7 @@ def test_qr_view_requires_login_and_works_before_connection(client):
     """QR доступен владельцу ещё до подтверждения и не кэшируется."""
     url = reverse("users:push_channel_qr")
     user = make_user("qr-view", "qr-view@example.com")
+    set_trusted_device(user)
 
     assert client.get(url).status_code in (302, 403)
 
@@ -827,6 +938,7 @@ def test_qr_view_requires_login_and_works_before_connection(client):
 def test_connect_endpoint_accepts_session_authentication(client):
     """Браузер с сессионной кукой может начать подключение."""
     user = make_user("session-connect", "session-connect@example.com")
+    set_trusted_device(user)
     client.force_login(user)
 
     response = client.post(reverse("users:api_push_channel_connect"))
@@ -839,6 +951,7 @@ def test_connect_endpoint_accepts_session_authentication(client):
 def test_status_and_disconnect_accept_session_authentication(client, django_capture_on_commit_callbacks):
     """Опрос статуса и отключение работают из браузера с сессией."""
     user = make_user("session-status", "session-status@example.com")
+    set_trusted_device(user)
     client.force_login(user)
     client.post(reverse("users:api_push_channel_connect"))
 
@@ -855,6 +968,7 @@ def test_status_and_disconnect_accept_session_authentication(client, django_capt
 def test_connect_endpoint_returns_pending_and_modal_artifacts():
     """Включение галочки создаёт канал и возвращает QR и ссылку для окна."""
     user = make_user("connect-api", "connect-api@example.com")
+    set_trusted_device(user)
     client = api_client_for(user)
 
     response = client.post(reverse("users:api_push_channel_connect"))
@@ -877,6 +991,7 @@ def test_connect_endpoint_returns_pending_and_modal_artifacts():
 def test_status_endpoint_tracks_confirmation(identity_env):
     """Опрос статуса показывает connected после подтверждения приложением."""
     user = make_user("status-api", "status-api@example.com")
+    set_trusted_device(user)
     client = api_client_for(user)
     connect_url = reverse("users:api_push_channel_connect")
     status_url = reverse("users:api_push_channel_status")
@@ -898,6 +1013,7 @@ def test_disconnect_endpoint_clears_request_and_rotates_on_next_connect(
 ):
     """Отключение инвалидирует заявку, следующее подключение ротирует канал."""
     user = make_user("disconnect-api", "disconnect-api@example.com")
+    set_trusted_device(user)
     client = api_client_for(user)
     client.post(reverse("users:api_push_channel_connect"))
     user.refresh_from_db()
@@ -925,6 +1041,7 @@ def test_disconnect_endpoint_clears_request_and_rotates_on_next_connect(
 def test_link_payload_roundtrip_and_page(client):
     """Ссылка несёт тот же конверт v4 и открывает страницу с QR."""
     user = make_user("link-owner", "link-owner@example.com")
+    set_trusted_device(user)
     generate_channel(user)
     url = link_payload_url(qr_payload(user))
 
@@ -973,6 +1090,7 @@ def test_web_profile_form_has_editable_push_checkbox(client):
 def test_user_me_patch_creates_channel_and_rotates_on_reenable(django_capture_on_commit_callbacks):
     """Включение через /me/ создаёт канал; повторное включение — ротирует."""
     user = make_user("me-channel", "me-channel@example.com")
+    set_trusted_device(user)
     client = api_client_for(user)
     url = reverse("users:api_user_me")
 

@@ -24,16 +24,17 @@ created: 2026-12-15
 - Изучена спецификация v4 (`MIB_server/docs/push-channel-envelope-v4.md`), инструкция Identity Service и руководство для потребителей, а также серверная документация `identity-service.txt`: сервис развёрнут на `https://identity.mibdev.crazedns.ru`, root и intermediate (`iss-1`) опубликованы и проверены, E2E-потоки enroll/renew/pair/revoke проходят; сервис не знает форматы конвертов приложений.
 - 15.12.2026 подготовлен боевой `cert`/`cert_sig` провайдера `daily_journal`, `kid=dj-sign-1`: публичная часть — `MIB_server/docs/daily-journal-push-cert.json`, приватный ключ провайдера записан в локальный `.env` в base64 PEM. Тестовый конверт v4 с этим сертификатом проходит проверку реального парсера MobileGateway.
 - **Реализовано:** конверт v4 и протокол подтверждения в Daily Journal. Новые модели `PushChannelRequest`/`IdentityNonce`, локальная проверка identity (`users/identity.py`), подпись конверта и ответа, `confirm/` с proof и 409 на повтор, PeriodicTask обновления доверия, миграции `users/0010`/`0011` и `daily/0021`, push без `sender` в `data`. Документация (`fcm-plan.md`, `mobilegateway.md`, `deployment.md`, `.env.sample`) обновлена. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 109 passed.
+- **16.12 доверенное устройство:** поле `CustomUser.trusted_device_id` (`dev_<32 hex>`, миграция `users/0012`), валидация `users/device_id.py`, проверки `identity.device_id == proof.device_id` и `proof.device_id == trusted_device_id` в `confirm_channel()` до пометки заявки, коды ошибок `{"error": ..., "detail": ...}`. QR не выдаётся без device_id. Тесты дополнены — 114 passed.
 
 ## Блокировка
 Нет. Все вводные получены: приватный ключ записан в локальный `.env`, endpoints и протокол согласованы, границы — только Daily Journal.
 
 ## Следующий шаг
-Деплой на VPS/mib по `docs/deployment.md`: применить миграции, пересоздать `web`/`celery`/`celery-beat`, проверить PeriodicTask доверия и провести smoke по `docs/mobilegateway.md` с реальным устройством.
+Деплой на VPS/mib по `docs/deployment.md`: применить миграции, пересоздать `web`/`celery`/`celery-beat`, проверить PeriodicTask доверия и провести smoke: пользователь вводит `device_id` из MobileGateway в профиль → QR → confirm доверенным устройством; чужое устройство получает `device_not_allowed` и не сжигает QR.
 
 ## Файлы
 - `docs/fcm-plan.md`, `docs/mobilegateway.md`, `docs/deployment.md`, `docs/decisions.md`
-- Код: `users/push_channel.py`, `users/views.py`, `users/serializers.py`, `users/urls.py`, `users/models.py`, `users/rustore_topics.py`, `users/throttles.py`, `config/settings.py`, `daily/services.py`, `daily/tasks.py`, `static/daily/js/profile.js`, `users/templates/users/partials/push_connect_artifacts.html`
+- Код: `users/push_channel.py`, `users/identity.py`, `users/device_id.py`, `users/exceptions.py`, `users/views.py`, `users/serializers.py`, `users/forms.py`, `users/urls.py`, `users/models.py`, `users/rustore_topics.py`, `users/throttles.py`, `config/settings.py`, `daily/services.py`, `daily/tasks.py`, `static/daily/js/profile.js`, `users/templates/users/partials/push_connect_artifacts.html`
 
 ## Затронутые темы
 - FCM (`closed/fcm.md`) — реализованный push-канал через RuStore и MobileGateway; новая тема продолжает это направление.

@@ -82,6 +82,14 @@ class CustomUser(AbstractUser):
         help_text="Получать пуш-уведомления в мобильном приложении через RuStore"
     )
 
+    trusted_device_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name="Доверенное устройство для push",
+        help_text="device_id из MobileGateway (dev_<32 hex>); подтверждение принимается только от него",
+    )
+
     # Секретный канал RuStore для MobileGateway. Имя топика не должно быть
     # угадываемым: доступ к чужим напоминаниям даёт знание push_topic,
     # поэтому в БД хранится случайное имя с префиксом приложения.

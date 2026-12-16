@@ -25,7 +25,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
-from .exceptions import InvalidActivationCode, InvalidIdentityProof, InvalidPushRequest, PushRequestConflict
+from .exceptions import DeviceIdRequired, InvalidActivationCode, PushChannelError
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
 from .models import CustomUser
 from .push_channel import (
@@ -202,10 +202,14 @@ class PushChannelQRView(LoginRequiredMixin, View):
 
     def get(self, request, *_, **__):
         """Генерирует канал при первом запросе и возвращает QR без кэширования."""
-        generate_channel(request.user)
-        response = HttpResponse(
-            qr_png(qr_payload(request.user)).getvalue(), content_type="image/png"
-        )
+        try:
+            generate_channel(request.user)
+            payload = qr_payload(request.user)
+        except DeviceIdRequired as e:
+            return JsonResponse(
+                {"error": e.error_code, "detail": str(e)}, status=e.status
+            )
+        response = HttpResponse(qr_png(payload).getvalue(), content_type="image/png")
         response["Cache-Control"] = "no-store"
         return response
 
@@ -419,12 +423,12 @@ class PushChannelConfirmAPIView(APIView):
 
         try:
             push_topic, _ = confirm_channel(data["request_id"], proof)
-        except InvalidPushRequest as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except (InvalidIdentityProof, InvalidActivationCode) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_401_UNAUTHORIZED)
-        except PushRequestConflict as e:
-            return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
+        except (PushChannelError, InvalidActivationCode) as e:
+            error_code = getattr(e, "error_code", "invalid_code")
+            return Response(
+                {"error": error_code, "detail": str(e)},
+                status=getattr(e, "status", status.HTTP_401_UNAUTHORIZED),
+            )
 
         return Response(
             signed_confirm_response(data["request_id"], push_topic),
@@ -460,7 +464,12 @@ class PushChannelConnectAPIView(APIView):
 
     def post(self, request, *_, **__):
         """Создаёт или переиспользует канал и возвращает артефакты способов."""
-        start_connection(request.user)
+        try:
+            start_connection(request.user)
+        except DeviceIdRequired as e:
+            return Response(
+                {"error": e.error_code, "detail": str(e)}, status=e.status
+            )
         return Response(
             {
                 "status": channel_status(request.user),

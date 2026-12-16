@@ -224,3 +224,14 @@ QR отдаётся отдельным web view (например, `GET /users/p
 - Модели `PushChannelRequest` (заявка, связь с аккаунтом) и `IdentityNonce` (replay-защита), миграция `users/0011` обнуляет все каналы v3 — пользователи подключаются заново.
 - Push-сообщения больше не несут `sender` в `data`: канал ищется по `topic`, имя хранится в записи приложения. `channel_disabled` содержит `topic` + `provider`.
 - Тесты: 109 passed, `ruff check .` чисто.
+
+## 16. Доверенное устройство (16.12.2026)
+
+Реализовано требование `docs/trusted-device-instruction.md`:
+
+- В `CustomUser` добавлено поле `trusted_device_id` (`dev_<32 hex>`, хранится в нижнем регистре, миграция `users/0012`). Пользователь копирует device_id из MobileGateway и указывает его в профиле; форма и `/api/v1/me/` редактируют поле свободно, формат проверяется только при выдаче QR (`users/device_id.py`).
+- `create_request()` без валидного `trusted_device_id` возвращает `device_id_required` и не создаёт заявку. Ответы API несут `{"error": ..., "detail": ...}`.
+- В `confirm_channel()` добавлены проверки `identity.device_id == proof.device_id` (`identity_mismatch`, 403) и `proof.device_id == trusted_device_id` (`device_not_allowed`, 403) **до** пометки `request_id` использованным: мошенник, перехвативший QR, не сжигает заявку жертвы. Неизвестная заявка — 404 `unknown_request`, истёкшая — 400 `expired`.
+- При смене `trusted_device_id` ротация канала не делается; если поле изменено после генерации QR, подтверждение старым QR вернёт `device_not_allowed` — пользователь генерирует QR заново. История device_id не хранится.
+- Формат конверта v4, `cert`/`cert_sig`, endpoint внутри подписанного конверта и push-сообщения не изменились (подтверждён вариант A — без pinning адреса в клиенте).
+- Тесты: 114 passed, `ruff check .` чисто.

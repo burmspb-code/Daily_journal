@@ -76,6 +76,7 @@ class UserSerializer(serializers.ModelSerializer):
             "avatar",
             "tg_chat_id",
             "fcm_notifications",
+            "trusted_device_id",
         )
         read_only_fields = ("id", "email",)
 

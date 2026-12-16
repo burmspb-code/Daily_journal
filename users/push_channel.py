@@ -23,14 +23,20 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from .device_id import normalize_device_id
 from .exceptions import (
+    DeviceIdRequired,
+    ExpiredPushRequest,
+    IdentityMismatch,
     InvalidIdentityProof,
-    InvalidPushRequest,
+    PushDeviceNotAllowed,
     PushRequestConflict,
+    UnknownPushRequest,
 )
 from .identity import InvalidIdentity, is_revoked, verify_identity
 from .models import CustomUser, IdentityNonce, PushChannelRequest
@@ -141,8 +147,17 @@ def active_request(user: CustomUser) -> PushChannelRequest | None:
     )
 
 
+def _require_trusted_device(user: CustomUser) -> str:
+    """Проверяет, что в аккаунте указан корректный device_id."""
+    try:
+        return normalize_device_id(user.trusted_device_id)
+    except ValidationError as exc:
+        raise DeviceIdRequired("Сначала укажите device_id в настройках") from exc
+
+
 def create_request(user: CustomUser) -> PushChannelRequest:
-    """Создаёт новую заявку с TTL 170 секунд, удаляя просроченные."""
+    """Создаёт заявку с TTL 170 секунд только при заполненном device_id."""
+    _require_trusted_device(user)
     PushChannelRequest.objects.filter(expires_at__lte=timezone.now()).delete()
     return PushChannelRequest.objects.create(
         user=user,
@@ -163,6 +178,7 @@ def channel_status(user: CustomUser) -> str:
 
 def start_connection(user: CustomUser) -> str:
     """Готовит канал и живую заявку для подключения, возвращая статус."""
+    _require_trusted_device(user)
     status = channel_status(user)
     if status == STATUS_OFF and user.push_topic:
         rotate_channel(user)
@@ -174,8 +190,8 @@ def start_connection(user: CustomUser) -> str:
     return channel_status(user)
 
 
-def _verify_proof(proof: dict, request: PushChannelRequest) -> Ed25519PublicKey:
-    """Проверяет proof устройства и возвращает публичный ключ устройства."""
+def _verify_proof(proof: dict, request: PushChannelRequest) -> tuple[Ed25519PublicKey, str]:
+    """Проверяет proof устройства, возвращая его ключ и device_id."""
     if not isinstance(proof, dict):
         raise InvalidIdentityProof("Некорректное доказательство")
     timestamp = proof.get("timestamp")
@@ -219,26 +235,40 @@ def _verify_proof(proof: dict, request: PushChannelRequest) -> Ed25519PublicKey:
         IdentityNonce.objects.create(nonce=nonce, device_id=device_id)
     except IntegrityError as exc:
         raise InvalidIdentityProof("Nonce уже использован") from exc
-    return device_key
+    return device_key, device_id
 
 
 def confirm_channel(request_id: str, proof: dict) -> tuple[str, str]:
     """Подтверждает заявку v4 и возвращает топик с именем отправителя."""
     if not isinstance(request_id, str) or not request_id:
-        raise InvalidPushRequest("Не указан request_id")
+        raise UnknownPushRequest("Неизвестная заявка")
     request = (
         PushChannelRequest.objects.select_related("user")
         .filter(request_id=request_id, provider=PROVIDER)
         .first()
     )
     if request is None:
-        raise InvalidPushRequest("Неизвестная заявка")
+        raise UnknownPushRequest("Неизвестная заявка")
     if request.used_at is not None:
         raise PushRequestConflict("Заявка уже использована")
     if request.expires_at <= timezone.now():
-        raise InvalidPushRequest("Срок заявки истёк")
+        raise ExpiredPushRequest("Срок заявки истёк")
 
-    _verify_proof(proof, request)
+    _, device_id = _verify_proof(proof, request)
+
+    identity = proof["identity"]
+    if identity.get("device_id") != device_id:
+        raise IdentityMismatch("Удостоверение выдано другому устройству")
+
+    # Сверка с текущим значением поля аккаунта: если пользователь сменил
+    # device_id после генерации QR, подтверждение отклоняется.
+    user = request.user
+    try:
+        trusted_device_id = normalize_device_id(user.trusted_device_id)
+    except ValidationError as exc:
+        raise PushDeviceNotAllowed("Устройство не доверенное") from exc
+    if device_id != trusted_device_id:
+        raise PushDeviceNotAllowed("Устройство не доверенное")
 
     # Атомарно помечаем заявку использованной: гонка двух confirm даст 409.
     updated = PushChannelRequest.objects.filter(
@@ -247,7 +277,6 @@ def confirm_channel(request_id: str, proof: dict) -> tuple[str, str]:
     if not updated:
         raise PushRequestConflict("Заявка уже использована")
 
-    user = request.user
     if not user.push_topic:
         generate_channel(user)
     if user.push_confirmed_at is None:
