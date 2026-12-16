@@ -25,6 +25,7 @@
 | `docs/deployment.md` | VPS, SMTP, БД, RuStore Push, тикет AdminVPS |
 | `docs/fcm-plan.md` | подробный план перехода на QR-активацию канала MobileGateway |
 | `docs/mobilegateway.md` | контракт и инструкция для разработчика отдельного приложения MobileGateway |
+| `docs/trusted-device-instruction.md` | требование: привязка push-канала к доверенному device_id пользователя |
 | `docs/decisions.md` | почему приняты те или иные решения |
 | `docs/handoff.md` | быстрая сводка активной темы |
 | `opencode.json` | модели, агенты, компактизация |
