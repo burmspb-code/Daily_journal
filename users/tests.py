@@ -562,6 +562,7 @@ def identity_env(settings):
     settings.IDENTITY_ROOT_KEY = _b64_key(root)
     settings.IDENTITY_ISSUER_PUB_KEY = _b64_key(issuer)
     settings.IDENTITY_ISSUER_KID = "iss-1"
+    cache.clear()
     cache.set("identity:issuer", issuer_doc, 3600)
     cache.delete("identity:revocations")
     return IdentityEnv(root, issuer, device, issuer_doc)
@@ -594,17 +595,27 @@ def make_identity(env: IdentityEnv, device_id: str = TRUSTED_DEVICE_ID) -> dict:
     )
 
 
-def make_proof(env: IdentityEnv, identity: dict, *, nonce: str | None = None) -> dict:
-    """Формирует подписанное proof устройства для запроса confirm/."""
-    return _sign(
-        {
-            "device_id": identity["device_id"],
-            "identity": identity,
-            "timestamp": timezone.now().isoformat().replace("+00:00", "Z"),
-            "nonce": nonce or "nonce-" + secrets.token_urlsafe(8),
-        },
-        env.device,
-    )
+def make_proof(
+    env: IdentityEnv,
+    identity: dict,
+    *,
+    nonce: str | None = None,
+    request_id: str | None = None,
+) -> dict:
+    """Формирует подписанное proof устройства для запроса confirm/.
+
+    По умолчанию подпись включает request_id (актуальный контракт v4);
+    ``request_id=None`` оставляет подпись без него для проверки переходного режима.
+    """
+    document = {
+        "device_id": identity["device_id"],
+        "identity": identity,
+        "timestamp": timezone.now().isoformat().replace("+00:00", "Z"),
+        "nonce": nonce or "nonce-" + secrets.token_urlsafe(8),
+    }
+    if request_id is not None:
+        document["request_id"] = request_id
+    return _sign(document, env.device)
 
 
 def confirm_request(user, env: IdentityEnv, *, request=None, proof=None):
@@ -614,7 +625,11 @@ def confirm_request(user, env: IdentityEnv, *, request=None, proof=None):
     if request is None:
         request = create_request(user)
     if proof is None:
-        proof = make_proof(env, make_identity(env, user.trusted_device_id))
+        proof = make_proof(
+            env,
+            make_identity(env, user.trusted_device_id),
+            request_id=request.request_id,
+        )
     return APIClient().post(
         reverse("users:api_push_channel_confirm"),
         {"request_id": request.request_id, **proof},
@@ -689,6 +704,74 @@ def test_cert_signature_is_verifiable_by_root():
     )
     sig = urlsafe_b64decode(settings.PUSH_CHANNEL_CERT_SIG + "==")
     root.verify(sig, _canonical(settings.PUSH_CHANNEL_CERT))
+
+
+@pytest.mark.django_db
+def test_proof_signature_includes_request_id(identity_env):
+    """Proof, подписанный вместе с request_id, проходит подтверждение."""
+    user = make_user("proof-with-id", "proof-with-id@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+    proof = make_proof(
+        identity_env,
+        make_identity(identity_env, TRUSTED_DEVICE_ID),
+        request_id=request.request_id,
+    )
+
+    response = confirm_request(user, identity_env, request=request, proof=proof)
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_proof_signature_without_request_id_allowed_in_transition(identity_env, settings):
+    """Переходный режим принимает proof без request_id от старых APK."""
+    settings.PUSH_PROOF_REQUIRE_REQUEST_ID = False
+    user = make_user("proof-legacy", "proof-legacy@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+
+    response = confirm_request(user, identity_env, request=request)
+
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_proof_signature_without_request_id_rejected_in_strict_mode(identity_env, settings):
+    """Строгий режим отклоняет proof, подписанный без request_id."""
+    settings.PUSH_PROOF_REQUIRE_REQUEST_ID = True
+    user = make_user("proof-strict", "proof-strict@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+    proof = make_proof(identity_env, make_identity(identity_env, TRUSTED_DEVICE_ID))
+
+    response = confirm_request(user, identity_env, request=request, proof=proof)
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "invalid_proof"
+
+
+@pytest.mark.django_db
+def test_proof_signature_bound_to_request_id(identity_env, settings):
+    """Proof, подписанный с другим request_id, не проходит."""
+    settings.PUSH_PROOF_REQUIRE_REQUEST_ID = True
+    from users.exceptions import InvalidIdentityProof
+    from users.push_channel import confirm_channel
+
+    user = make_user("proof-bound", "proof-bound@example.com")
+    generate_channel(user)
+    set_trusted_device(user)
+    request = create_request(user)
+    proof = make_proof(
+        identity_env,
+        make_identity(identity_env, TRUSTED_DEVICE_ID),
+        request_id="other-request-id",
+    )
+
+    with pytest.raises(InvalidIdentityProof):
+        confirm_channel(request.request_id, proof)
 
 
 @pytest.mark.django_db

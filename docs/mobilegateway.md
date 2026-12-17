@@ -76,7 +76,7 @@ Content-Type: application/json
 }
 ```
 
-Подпись запроса — по каноническому JSON **без `sig`**. Удостоверение выдаётся identity-сервисом (`POST /identity/enroll`), проверяется локально по цепочке root → intermediate → device identity и списку отзывов.
+Подпись запроса — по каноническому JSON **всего тела без `sig`**, включая `request_id`. Удостоверение выдаётся identity-сервисом (`POST /identity/enroll`), проверяется локально по цепочке root → intermediate → device identity и списку отзывов. Пока на сервере включён переходный режим (`PUSH_PROOF_REQUIRE_REQUEST_ID=false`), принимается и прежняя подпись без `request_id`; после обновления APK сервер переходит на строгую проверку.
 
 Ответ 200:
 

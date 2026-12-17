@@ -418,7 +418,14 @@ class PushChannelConfirmAPIView(APIView):
         data = serializer.validated_data
         proof = {
             key: data[key]
-            for key in ("device_id", "identity", "timestamp", "nonce", "sig")
+            for key in (
+                "request_id",
+                "device_id",
+                "identity",
+                "timestamp",
+                "nonce",
+                "sig",
+            )
         }
 
         try:
