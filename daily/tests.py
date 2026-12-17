@@ -341,7 +341,7 @@ def test_send_rustore_notification_publishes_to_topic(user):
     assert "2026-12-11 14:30" in message["notification"]["body"]
     assert message["data"] == {
         "topic": topic,
-        "sender": "Daily Journal",
+        "provider": "daily_journal",
         "task_id": str(task.id),
         "type": "reminder",
         "deadline": "2026-12-11 14:30",
@@ -461,7 +461,7 @@ def test_send_push_channel_control_publishes_data_only(user):
         "type": "channel_disabled",
         "v": "1",
         "topic": topic,
-        "sender": "Daily Journal",
+        "provider": "daily_journal",
     }
     assert message["android"] == {"ttl": "1h"}
     assert NotificationAttempt.objects.count() == attempts_before
