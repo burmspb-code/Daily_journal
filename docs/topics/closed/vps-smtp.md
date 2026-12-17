@@ -53,3 +53,4 @@ closed: 2026-12-08
 - Агентный workflow и темы (24.11): при создании документации менялись `docs/deployment.md` и `docs/topics/INDEX.md`; статус той темы не менялся.
 - Диагностика (08.12): обновлён `docs/deployment.md` (вход через Tailscale); статус этой темы не менялся.
 - FCM (11.12): добавлены настройки RuStore в `config/settings.py` и задача `send_rustore_notification` в `daily/tasks.py`; статус этой темы не менялся.
+- Диагностика (17.12): обновлён `docs/deployment.md` (маршрут SSH через Tailscale); статус той темы не менялся.
