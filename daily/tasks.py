@@ -10,14 +10,29 @@ from django.utils import timezone
 
 from daily.exceptions import RETRYABLE_STATUS_CODES, NotificationError
 from daily.models import NotificationAttempt
-from users import rustore_topics
+from users import identity, rustore_topics
 from users.models import CustomUser
-from users.push_channel import CONTROL_TYPE_DISABLED, SENDER_NAME, mask_secret
+from users.push_channel import CONTROL_TYPE_DISABLED, PROVIDER, mask_secret
 
 logger = logging.getLogger(__name__)
 
 # Единый таймаут для всех исходящих HTTP-запросов к внешним сервисам
 REQUEST_TIMEOUT = 15
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=60)
+def refresh_identity_trust(self) -> None:
+    """Обновляет кэш intermediate и отзывов Identity Service.
+
+    Проверка удостоверений в confirm/ локальная; эта задача только обновляет
+    кэш, не участвуя в самом подтверждении канала.
+    """
+    issuer_count, revoked_count = identity.refresh_trust()
+    logger.info(
+        "🔑 Identity trust обновлён: intermediate=%s, отзывов=%s",
+        issuer_count,
+        revoked_count,
+    )
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
@@ -305,7 +320,7 @@ def _rustore_message(
         },
         "data": {
             "topic": topic,
-            "sender": SENDER_NAME,
+            "provider": PROVIDER,
             "type": "reminder",
             "task_id": str(task_id) if task_id is not None else "",
             "deadline": deadline,
@@ -322,7 +337,7 @@ def _rustore_control_message(control_type: str, topic: str) -> dict:
             "type": control_type,
             "v": "1",
             "topic": topic,
-            "sender": SENDER_NAME,
+            "provider": PROVIDER,
         },
         "android": {"ttl": getattr(settings, "RUSTORE_PUSH_TTL", "1h")},
     }

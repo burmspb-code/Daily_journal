@@ -16,6 +16,7 @@ from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Index
 from phonenumber_field.modelfields import PhoneNumberField
 
 from .constants import TARIFF_LIMITS
@@ -81,6 +82,14 @@ class CustomUser(AbstractUser):
         help_text="Получать пуш-уведомления в мобильном приложении через RuStore"
     )
 
+    trusted_device_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name="Доверенное устройство для push",
+        help_text="device_id из MobileGateway (dev_<32 hex>); подтверждение принимается только от него",
+    )
+
     # Секретный канал RuStore для MobileGateway. Имя топика не должно быть
     # угадываемым: доступ к чужим напоминаниям даёт знание push_topic,
     # поэтому в БД хранится случайное имя с префиксом приложения.
@@ -138,6 +147,63 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return f"{self.username} ({self.email})"
+
+
+class PushChannelRequest(models.Model):
+    """Одноразовая заявка на подключение push-канала (конверт v4).
+
+    Заявка создаётся для авторизованного пользователя и живёт 170 секунд.
+    ``request_id`` не содержит секрета: подлинность конверта обеспечивается
+    подписью, а подлинность клиента — удостоверением устройства.
+    """
+
+    request_id = models.CharField(
+        max_length=128,
+        unique=True,
+        verbose_name="Идентификатор заявки",
+        help_text="Высокоэнтропийный одноразовый ID из конверта v4",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="push_channel_requests",
+        verbose_name="Пользователь",
+    )
+    provider = models.CharField(
+        max_length=64,
+        default="daily_journal",
+        verbose_name="Провайдер",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создана")
+    expires_at = models.DateTimeField(verbose_name="Истекает")
+    used_at = models.DateTimeField(null=True, blank=True, verbose_name="Использована")
+
+    class Meta:
+        """Класс метаданных."""
+
+        verbose_name = "заявка push-канала"
+        verbose_name_plural = "заявки push-канала"
+        indexes: ClassVar[list[Index]] = [Index(fields=["expires_at", "used_at"])]
+
+    def __str__(self):
+        return f"{self.provider}:{self.request_id[:12]}…"
+
+
+class IdentityNonce(models.Model):
+    """Одноразовый nonce запроса подтверждения (защита от replay)."""
+
+    nonce = models.CharField(max_length=128, unique=True, verbose_name="Nonce")
+    device_id = models.CharField(max_length=128, verbose_name="ID устройства")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создан")
+
+    class Meta:
+        """Класс метаданных."""
+
+        verbose_name = "nonce подтверждения"
+        verbose_name_plural = "nonce подтверждений"
+
+    def __str__(self):
+        return f"{self.device_id}:{self.nonce[:8]}…"
 
 
 class TariffPlans(models.Model):

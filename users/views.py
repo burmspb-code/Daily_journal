@@ -25,7 +25,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
-from .exceptions import InvalidActivationCode
+from .exceptions import DeviceIdRequired, InvalidActivationCode, PushChannelError
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
 from .models import CustomUser
 from .push_channel import (
@@ -39,6 +39,7 @@ from .push_channel import (
     link_payload_url,
     qr_payload,
     qr_png,
+    signed_confirm_response,
     start_connection,
 )
 from .serializers import (
@@ -201,10 +202,14 @@ class PushChannelQRView(LoginRequiredMixin, View):
 
     def get(self, request, *_, **__):
         """Генерирует канал при первом запросе и возвращает QR без кэширования."""
-        generate_channel(request.user)
-        response = HttpResponse(
-            qr_png(qr_payload(request.user)).getvalue(), content_type="image/png"
-        )
+        try:
+            generate_channel(request.user)
+            payload = qr_payload(request.user)
+        except DeviceIdRequired as e:
+            return JsonResponse(
+                {"error": e.error_code, "detail": str(e)}, status=e.status
+            )
+        response = HttpResponse(qr_png(payload).getvalue(), content_type="image/png")
         response["Cache-Control"] = "no-store"
         return response
 
@@ -226,7 +231,7 @@ class PushChannelLinkView(View):
             "users/push_channel_link.html",
             {
                 "qr_image_uri": image_uri,
-                "sender": payload["payload"]["sender"],
+                "sender": SENDER_NAME,
                 "wait_seconds": WAIT_SECONDS,
                 "share_url": link_payload_url(payload),
             },
@@ -370,28 +375,36 @@ class UserMeAPIView(RetrieveUpdateDestroyAPIView):
 
 
 @extend_schema(
-    summary="Подтверждение канала MobileGateway",
+    summary="Подтверждение канала MobileGateway (v4)",
     description=(
-        "Принимает код активации из QR-кода и возвращает секретный топик RuStore "
-        "вместе с именем отправителя. JWT не требуется: секретом является код."
+        "Принимает подписанную заявку request_id и proof удостоверения устройства. "
+        "Возвращает подписанный ответ с секретным топиком RuStore и sender. "
+        "JWT не требуется: подлинность подтверждается удостоверением и proof."
     ),
     request=PushChannelConfirmSerializer,
     responses={
         200: inline_serializer(
             name="PushChannelConfirmSuccessResponse",
             fields={
-                "detail": serializers.CharField(default="Канал подтверждён."),
+                "v": serializers.IntegerField(),
+                "provider": serializers.CharField(),
                 "push_topic": serializers.CharField(),
                 "sender": serializers.CharField(),
+                "request_id": serializers.CharField(),
+                "issued_at": serializers.CharField(),
+                "sig": serializers.CharField(),
             },
         ),
-        400: OpenApiResponse(description="Неверный или отозванный код активации."),
+        400: OpenApiResponse(description="Неизвестная или истёкшая заявка."),
+        401: OpenApiResponse(description="Недействительное удостоверение или proof."),
+        403: OpenApiResponse(description="Устройство отозвано."),
+        409: OpenApiResponse(description="Заявка уже использована."),
         429: OpenApiResponse(description="Превышен лимит попыток подтверждения."),
     },
     tags=["Уведомления"],
 )
 class PushChannelConfirmAPIView(APIView):
-    """API подтверждения кода активации push-канала для MobileGateway."""
+    """API подтверждения заявки v4 для MobileGateway."""
 
     permission_classes = (AllowAny,)
     authentication_classes: ClassVar[tuple] = ()
@@ -399,21 +412,33 @@ class PushChannelConfirmAPIView(APIView):
     serializer_class = PushChannelConfirmSerializer
 
     def post(self, request, *_, **__):
-        """Подтверждает код и возвращает топик с именем отправителя."""
+        """Проверяет proof и возвращает подписанный ответ с топиком."""
         serializer = PushChannelConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        proof = {
+            key: data[key]
+            for key in (
+                "request_id",
+                "device_id",
+                "identity",
+                "timestamp",
+                "nonce",
+                "sig",
+            )
+        }
 
         try:
-            push_topic, sender = confirm_channel(serializer.validated_data["code"])
-        except InvalidActivationCode as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            push_topic, _ = confirm_channel(data["request_id"], proof)
+        except (PushChannelError, InvalidActivationCode) as e:
+            error_code = getattr(e, "error_code", "invalid_code")
+            return Response(
+                {"error": error_code, "detail": str(e)},
+                status=getattr(e, "status", status.HTTP_401_UNAUTHORIZED),
+            )
 
         return Response(
-            {
-                "detail": "Канал подтверждён.",
-                "push_topic": push_topic,
-                "sender": sender,
-            },
+            signed_confirm_response(data["request_id"], push_topic),
             status=status.HTTP_200_OK,
         )
 
@@ -446,7 +471,12 @@ class PushChannelConnectAPIView(APIView):
 
     def post(self, request, *_, **__):
         """Создаёт или переиспользует канал и возвращает артефакты способов."""
-        start_connection(request.user)
+        try:
+            start_connection(request.user)
+        except DeviceIdRequired as e:
+            return Response(
+                {"error": e.error_code, "detail": str(e)}, status=e.status
+            )
         return Response(
             {
                 "status": channel_status(request.user),

@@ -133,6 +133,7 @@ class UserProfileForm(forms.ModelForm):
             "email_notifications",
             "telegram_notifications",
             "fcm_notifications",
+            "trusted_device_id",
         )
         widgets: ClassVar[dict[str, forms.Widget]] = {
             'email_notifications': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
@@ -156,6 +157,14 @@ class UserProfileForm(forms.ModelForm):
         self.fields["phone_number"].widget.attrs.update({"autocomplete": "tel"})
         self.fields["fcm_notifications"].label = "Push-уведомления в Rustore"
         self.fields["fcm_notifications"].help_text = "Получать уведомления в Mobilegateway."
+        self.fields["trusted_device_id"].label = "Доверенное устройство (device_id)"
+        self.fields["trusted_device_id"].help_text = (
+            "Скопируйте device_id из раздела «Устройство» в MobileGateway. "
+            "Формат: dev_ и 32 hex-символа."
+        )
+        self.fields["trusted_device_id"].widget.attrs.update(
+            {"placeholder": "dev_5f3a1b2c4d6e7f8091a2b3c4d5e6f708"}
+        )
 
         # Если у пользователя нет tg_chat_id, отключаем чекбокс telegram_notifications
         if not self.instance or not self.instance.tg_chat_id:

@@ -1,6 +1,6 @@
 ---
 description: Показать закрытые темы — посмотреть или возобновить
-model: opencode/hy4-flash-free
+model: zai/glm-4.7-flash
 ---
 
 Выполни сценарий «`/o/archive`» из `docs/workflow.md`: прочитай `docs/topics/closed/INDEX.md` (если есть) или перечисли файлы в `docs/topics/closed/`, покажи один список через инструмент выбора — для каждой закрытой темы варианты «посмотреть» и «возобновить», плюс «Назад».
