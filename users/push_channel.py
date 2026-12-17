@@ -224,31 +224,15 @@ def _verify_proof(proof: dict, request: PushChannelRequest) -> tuple[Ed25519Publ
         raise InvalidIdentityProof("Неверная подпись запроса") from exc
 
     signed = {key: value for key, value in proof.items() if key != "sig"}
-    if signed.get("request_id") is not None and signed["request_id"] != request.request_id:
+    if signed.get("request_id") != request.request_id:
         raise InvalidIdentityProof("request_id не совпадает с заявкой")
-    variants = [signed]
-    # Переходный режим: уже установленные APK подписывают proof без request_id.
-    # Легаси-вариант принимается только если request_id в теле совпадает с
-    # заявкой — иначе подменённый proof нельзя привязать к чужой заявке.
-    if not getattr(settings, "PUSH_PROOF_REQUIRE_REQUEST_ID", False):
-        if signed.get("request_id") == request.request_id:
-            variants.append(
-                {key: value for key, value in signed.items() if key != "request_id"}
-            )
-
-    verified = False
-    for variant in variants:
-        canonical = json.dumps(
-            variant, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-        ).encode("utf-8")
-        try:
-            device_key.verify(raw_sig, canonical)
-            verified = True
-            break
-        except (InvalidSignature, ValueError):
-            continue
-    if not verified:
-        raise InvalidIdentityProof("Неверная подпись запроса")
+    canonical = json.dumps(
+        signed, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    try:
+        device_key.verify(raw_sig, canonical)
+    except (InvalidSignature, ValueError) as exc:
+        raise InvalidIdentityProof("Неверная подпись запроса") from exc
 
     nonce = proof.get("nonce")
     if not isinstance(nonce, str) or not nonce:

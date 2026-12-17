@@ -604,8 +604,8 @@ def make_proof(
 ) -> dict:
     """Формирует подписанное proof устройства для запроса confirm/.
 
-    По умолчанию подпись включает request_id (актуальный контракт v4);
-    ``request_id=None`` оставляет подпись без него для проверки переходного режима.
+    Подпись всегда включает request_id (актуальный контракт v4);
+    ``request_id=None`` используется только в тесте отклонения старой подписи.
     """
     document = {
         "device_id": identity["device_id"],
@@ -724,23 +724,8 @@ def test_proof_signature_includes_request_id(identity_env):
 
 
 @pytest.mark.django_db
-def test_proof_signature_without_request_id_allowed_in_transition(identity_env, settings):
-    """Переходный режим принимает proof без request_id от старых APK."""
-    settings.PUSH_PROOF_REQUIRE_REQUEST_ID = False
-    user = make_user("proof-legacy", "proof-legacy@example.com")
-    generate_channel(user)
-    set_trusted_device(user)
-    request = create_request(user)
-
-    response = confirm_request(user, identity_env, request=request)
-
-    assert response.status_code == 200
-
-
-@pytest.mark.django_db
-def test_proof_signature_without_request_id_rejected_in_strict_mode(identity_env, settings):
-    """Строгий режим отклоняет proof, подписанный без request_id."""
-    settings.PUSH_PROOF_REQUIRE_REQUEST_ID = True
+def test_proof_signature_without_request_id_rejected(identity_env):
+    """Proof, подписанный без request_id, отклоняется."""
     user = make_user("proof-strict", "proof-strict@example.com")
     generate_channel(user)
     set_trusted_device(user)
@@ -754,9 +739,8 @@ def test_proof_signature_without_request_id_rejected_in_strict_mode(identity_env
 
 
 @pytest.mark.django_db
-def test_proof_signature_bound_to_request_id(identity_env, settings):
+def test_proof_signature_bound_to_request_id(identity_env):
     """Proof, подписанный с другим request_id, не проходит."""
-    settings.PUSH_PROOF_REQUIRE_REQUEST_ID = True
     from users.exceptions import InvalidIdentityProof
     from users.push_channel import confirm_channel
 
@@ -863,7 +847,12 @@ def test_confirm_rejects_untrusted_device_without_burning_request(identity_env):
     request = create_request(user)
 
     identity = make_identity(identity_env, "dev_" + "b" * 32)
-    response = confirm_request(user, identity_env, request=request, proof=make_proof(identity_env, identity))
+    response = confirm_request(
+        user,
+        identity_env,
+        request=request,
+        proof=make_proof(identity_env, identity, request_id=request.request_id),
+    )
 
     assert response.status_code == 403
     assert response.json() == {"error": "device_not_allowed", "detail": "Устройство не доверенное"}
@@ -887,6 +876,7 @@ def test_confirm_rejects_identity_mismatch(identity_env):
     identity = make_identity(identity_env, "dev_" + "c" * 32)
     proof = _sign(
         {
+            "request_id": request.request_id,
             "device_id": TRUSTED_DEVICE_ID,
             "identity": identity,
             "timestamp": timezone.now().isoformat().replace("+00:00", "Z"),
@@ -911,7 +901,11 @@ def test_confirm_rejects_changed_trusted_device_after_qr(identity_env):
     request = create_request(user)
 
     set_trusted_device(user, "dev_" + "d" * 32)
-    proof = make_proof(identity_env, make_identity(identity_env, TRUSTED_DEVICE_ID))
+    proof = make_proof(
+        identity_env,
+        make_identity(identity_env, TRUSTED_DEVICE_ID),
+        request_id=request.request_id,
+    )
     response = confirm_request(user, identity_env, request=request, proof=proof)
 
     assert response.status_code == 403
@@ -928,7 +922,7 @@ def test_confirm_rejects_replayed_request_and_nonce(identity_env):
     set_trusted_device(user)
     request = create_request(user)
     identity = make_identity(identity_env)
-    proof = make_proof(identity_env, identity)
+    proof = make_proof(identity_env, identity, request_id=request.request_id)
 
     first = confirm_request(user, identity_env, request=request, proof=proof)
     assert first.status_code == 200
@@ -941,7 +935,12 @@ def test_confirm_rejects_replayed_request_and_nonce(identity_env):
         user,
         identity_env,
         request=other_request,
-        proof=make_proof(identity_env, identity, nonce=proof["nonce"]),
+        proof=make_proof(
+            identity_env,
+            identity,
+            nonce=proof["nonce"],
+            request_id=other_request.request_id,
+        ),
     )
     assert replay_nonce.status_code == 401
 
@@ -962,6 +961,7 @@ def test_confirm_endpoint_is_throttled(identity_env):
             identity_env,
             make_identity(identity_env, TRUSTED_DEVICE_ID),
             nonce=f"nonce-throttled-{index}",
+            request_id=request.request_id,
         )
         response = APIClient().post(
             url,

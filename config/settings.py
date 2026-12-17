@@ -109,12 +109,6 @@ IDENTITY_REVOCATIONS_URL = os.getenv(
     "IDENTITY_REVOCATIONS_URL",
     "https://identity.mibdev.crazedns.ru/identity/revocations",
 ).strip().rstrip("/")
-
-# Переходный режим подписи proof: пока принимаем подпись и с request_id, и без
-# него. После обновления всех APK выставить True и оставить только строгий вариант.
-PUSH_PROOF_REQUIRE_REQUEST_ID = os.getenv(
-    "PUSH_PROOF_REQUIRE_REQUEST_ID", "false"
-).strip().lower() in {"1", "true", "yes", "on"}
 """Адрес подписанного списка отзывов для фонового обновления кэша."""
 
 # Список хостов задаётся через .env, например:

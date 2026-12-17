@@ -25,13 +25,13 @@ created: 2026-12-15
 - 15.12.2026 подготовлен боевой `cert`/`cert_sig` провайдера `daily_journal`, `kid=dj-sign-1`: публичная часть — `MIB_server/docs/daily-journal-push-cert.json`, приватный ключ провайдера записан в локальный `.env` в base64 PEM. Тестовый конверт v4 с этим сертификатом проходит проверку реального парсера MobileGateway.
 - **Реализовано:** конверт v4 и протокол подтверждения в Daily Journal. Новые модели `PushChannelRequest`/`IdentityNonce`, локальная проверка identity (`users/identity.py`), подпись конверта и ответа, `confirm/` с proof и 409 на повтор, PeriodicTask обновления доверия, миграции `users/0010`/`0011` и `daily/0021`, push без `sender` в `data`. Документация (`fcm-plan.md`, `mobilegateway.md`, `deployment.md`, `.env.sample`) обновлена. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 109 passed.
 - **16.12 доверенное устройство:** поле `CustomUser.trusted_device_id` (`dev_<32 hex>`, миграция `users/0012`), валидация `users/device_id.py`, проверки `identity.device_id == proof.device_id` и `proof.device_id == trusted_device_id` в `confirm_channel()` до пометки заявки, коды ошибок `{"error": ..., "detail": ...}`. QR не выдаётся без device_id. Тесты дополнены — 114 passed.
-- **17.12 подпись proof:** `request_id` включён в подпись proof; переходный режим `PUSH_PROOF_REQUIRE_REQUEST_ID=false` принимает и старую подпись без него, строгий режим — только с `request_id`. Тесты: 118 passed.
+- **17.12 подпись proof:** `request_id` включён в подпись proof; переходного режима нет — подпись без `request_id` и proof с подменённым `request_id` отклоняются. Тесты: 117 passed.
 
 ## Блокировка
 Нет. Все вводные получены: приватный ключ записан в локальный `.env`, endpoints и протокол согласованы, границы — только Daily Journal.
 
 ## Следующий шаг
-Деплой сервера с переходным режимом подписи proof (`PUSH_PROOF_REQUIRE_REQUEST_ID=false`), smoke с реальным QR; затем обновить APK MobileGateway на подпись с `request_id` и выставить флаг `true`. Плюс общий smoke по `docs/mobilegateway.md`: пользователь вводит `device_id` из MobileGateway → QR → confirm доверенным устройством; чужое устройство получает `device_not_allowed` и не сжигает QR.
+Обновить MobileGateway на подпись proof с `request_id` и деплой сервера синхронно (переходного режима нет). Smoke по `docs/mobilegateway.md`: пользователь вводит `device_id` из MobileGateway → QR → confirm доверенным устройством с подписью, включающей `request_id`; чужое устройство получает `device_not_allowed` и не сжигает QR.
 
 ## Файлы
 - `docs/fcm-plan.md`, `docs/mobilegateway.md`, `docs/deployment.md`, `docs/decisions.md`
