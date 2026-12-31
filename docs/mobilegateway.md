@@ -137,12 +137,17 @@ Content-Type: application/json
   },
   "android": {
     "ttl": "3600s",
-    "notification": {"channel_id": "mg_notifications"}
+    "notification": {
+      "title": "Напоминание — Daily Journal",
+      "body": "...",
+      "channel_id": "mg_notifications"
+    }
   }
 }
 ```
 
 - `android.notification.channel_id` обязателен и равен `mg_notifications`: канал `IMPORTANCE_HIGH` в MobileGateway, иначе RuStore SDK показывает уведомление только в шторке, без heads-up-баннера, звука и вибрации. В `message.notification` поле `channel_id` не поддерживается и молча игнорируется API.
+- **Topics API требует в `android.notification` поля `title` и `body`** (те же значения, что в `message.notification`): без них публикация отклоняется с `HTTP 400 BAD_REQUEST: message.android.notification: title is a required field, ... body is a required field`, и уведомление не приходит даже в шторку.
 - `android.ttl` задаётся в формате duration (`"3600s"`); `"1h"` неверный формат.
 - Обязательные поля `data`: `topic`, `task_id`, `type`. Опциональные: `deadline`, `is_late`, `source`, любые другие — попадают в `extra`.
 - `sender` в `data` отсутствует: имя берётся из записи канала, найденной по `topic`.

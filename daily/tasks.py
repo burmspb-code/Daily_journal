@@ -316,6 +316,7 @@ def _rustore_message(
 
     ``android.notification.channel_id`` направляет уведомление в канал
     ``mg_notifications`` MobileGateway (IMPORTANCE_HIGH, heads-up-баннер);
+    Topics API требует в этой секции также ``title`` и ``body`` (иначе HTTP 400).
     ``android.ttl`` задаётся в формате duration (``3600s``).
     """
     title = (
@@ -324,11 +325,9 @@ def _rustore_message(
         else "Напоминание — Daily Journal"
     )
     header = "⚠️ Пропущенное напоминание!" if is_late else "⏰ Время выполнить задачу!"
+    body = f"{header}\n\nЗадача: {task_name}\nДедлайн: {deadline}"
     return {
-        "notification": {
-            "title": title,
-            "body": f"{header}\n\nЗадача: {task_name}\nДедлайн: {deadline}",
-        },
+        "notification": {"title": title, "body": body},
         "data": {
             "topic": topic,
             "provider": PROVIDER,
@@ -339,7 +338,11 @@ def _rustore_message(
         },
         "android": {
             "ttl": getattr(settings, "RUSTORE_PUSH_TTL", RUSTORE_DEFAULT_TTL),
-            "notification": {"channel_id": RUSTORE_NOTIFICATION_CHANNEL_ID},
+            "notification": {
+                "title": title,
+                "body": body,
+                "channel_id": RUSTORE_NOTIFICATION_CHANNEL_ID,
+            },
         },
     }
 

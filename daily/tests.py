@@ -350,7 +350,11 @@ def test_send_rustore_notification_publishes_to_topic(user):
     }
     assert message["android"] == {
         "ttl": "3600s",
-        "notification": {"channel_id": "mg_notifications"},
+        "notification": {
+            "title": "Напоминание — Daily Journal",
+            "body": message["notification"]["body"],
+            "channel_id": "mg_notifications",
+        },
     }
 
 
@@ -368,7 +372,11 @@ def test_send_rustore_notification_marks_late_payload(user):
     message = post.call_args.kwargs["json"]["message"]
     assert message["notification"]["title"] == "Пропущенное напоминание — Daily Journal"
     assert "⚠️ Пропущенное напоминание!" in message["notification"]["body"]
-    assert message["android"]["notification"]["channel_id"] == "mg_notifications"
+    assert message["android"]["notification"] == {
+        "title": "Пропущенное напоминание — Daily Journal",
+        "body": message["notification"]["body"],
+        "channel_id": "mg_notifications",
+    }
     assert message["android"]["ttl"] == "3600s"
     assert message["data"]["topic"] == topic
     assert message["data"]["is_late"] == "1"
