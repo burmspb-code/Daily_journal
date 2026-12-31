@@ -471,6 +471,13 @@ tr:has(.task-reminder-cell .add-reminder-icon) .task-periodicity-cell:hover .bi-
     -webkit-backdrop-filter: blur(4px);
 }
 
+/* Всплывающие окна сообщений уже основных модальных окон (500px -> 420px) */
+#notificationModal,
+#limitErrorModal,
+#pastTimeWarningModal {
+    --bs-modal-width: 420px;
+}
+
 /* Стили для кнопки сохранения в модальном окне */
 .btn-save-task {
     border-radius: 6px;

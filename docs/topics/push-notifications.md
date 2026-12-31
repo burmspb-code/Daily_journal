@@ -28,6 +28,7 @@ created: 2026-12-15
 - **17.12 подпись proof:** `request_id` включён в подпись proof; переходного режима нет — подпись без `request_id` и proof с подменённым `request_id` отклоняются. Тесты: 117 passed.
 - **31.12 синхронизация агентских файлов:** универсальные файлы обновлены из `_agent-kit\Старт нового проекта`, локальный режим одной модели сохранён; код темы не менялся.
 - **31.12 `channel_id` в push:** по требованию MobileGateway (`rustore-notification-channel-requirements.md`) в `notification` обычных напоминаний добавлен `channel_id: "mg_notifications"` (канал `IMPORTANCE_HIGH` для heads-up); `channel_disabled` остался data-only. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 117 passed.
+- **31.12 дизайн всплывающих окон:** окна сообщений (`#notificationModal`, `#limitErrorModal`, `#pastTimeWarningModal`) сужены до 420px против 500px у модальных окон профиля/задачи; обновлён cache-buster `tasks.css`.
 
 ## Блокировка
 Нет. Все вводные получены: приватный ключ записан в локальный `.env`, endpoints и протокол согласованы, границы — только Daily Journal.
