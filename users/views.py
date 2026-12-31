@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.models import update_last_login
+from django.core.exceptions import ValidationError
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
@@ -25,6 +26,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView as SimpleJWTTokenObtainPairView
 
+from .device_id import normalize_device_id
 from .exceptions import DeviceIdRequired, InvalidActivationCode, PushChannelError
 from .forms import CustomPasswordResetForm, CustomUserCreateForm, ResendActivationForm, UserProfileForm
 from .models import CustomUser
@@ -446,10 +448,16 @@ class PushChannelConfirmAPIView(APIView):
 @extend_schema(
     summary="Начать подключение push-канала",
     description=(
-        "Готовит секретный канал и возвращает доступные способы подключения: "
+        "Если передан `trusted_device_id`, валидирует и сохраняет его в аккаунте, "
+        "затем готовит секретный канал и возвращает доступные способы подключения: "
         "QR-код и ссылку. Окно ожидания в интерфейсе — 180 секунд."
     ),
-    request=None,
+    request=inline_serializer(
+        name="PushChannelConnectRequest",
+        fields={
+            "trusted_device_id": serializers.CharField(required=False, allow_blank=True),
+        },
+    ),
     responses={
         200: inline_serializer(
             name="PushChannelConnectResponse",
@@ -470,7 +478,19 @@ class PushChannelConnectAPIView(APIView):
     authentication_classes = (JWTAuthentication, SessionAuthentication)
 
     def post(self, request, *_, **__):
-        """Создаёт или переиспользует канал и возвращает артефакты способов."""
+        """Сохраняет введённый device_id, затем создаёт или переиспользует канал."""
+        device_id = request.data.get("trusted_device_id")
+        if device_id is not None:
+            try:
+                normalized = normalize_device_id(device_id)
+            except ValidationError as exc:
+                return Response(
+                    {"error": "invalid_device_id", "detail": exc.messages[0]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            request.user.trusted_device_id = normalized
+            request.user.save(update_fields=["trusted_device_id"])
+
         try:
             start_connection(request.user)
         except DeviceIdRequired as e:

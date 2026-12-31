@@ -55,3 +55,4 @@ closed: 2026-12-08
 - FCM (11.12): добавлены настройки RuStore в `config/settings.py` и задача `send_rustore_notification` в `daily/tasks.py`; статус этой темы не менялся.
 - Диагностика (17.12): обновлён `docs/deployment.md` (маршрут SSH через Tailscale); статус той темы не менялся.
 - Подключение Push-уведомлений (31.12): обновлён общий файл `daily/tasks.py` (`channel_id: "mg_notifications"` в push-напоминании); статус той темы не менялся.
+- Подключение Push-уведомлений (31.12): обновлён общий файл `docs/deployment.md` (сохранение `device_id` при включении галочки); статус той темы не менялся.

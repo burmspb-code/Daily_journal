@@ -1071,6 +1071,49 @@ def test_connect_endpoint_returns_pending_and_modal_artifacts():
 
 
 @pytest.mark.django_db
+def test_connect_endpoint_saves_typed_device_id_before_creating_request():
+    """Включение галочки сохраняет введённый device_id до создания QR."""
+    user = make_user("connect-device", "connect-device@example.com")
+    set_trusted_device(user, "dev_" + "0" * 32)
+    client = api_client_for(user)
+    new_device_id = "DEV_" + "F" * 32
+
+    response = client.post(
+        reverse("users:api_push_channel_connect"),
+        {"trusted_device_id": new_device_id},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+    user.refresh_from_db()
+    assert user.trusted_device_id == "dev_" + "f" * 32
+    assert PushChannelRequest.objects.filter(user=user, used_at__isnull=True).exists()
+
+
+@pytest.mark.django_db
+def test_connect_endpoint_rejects_invalid_typed_device_id():
+    """Невалидный device_id не сохраняется и не создаёт заявку."""
+    user = make_user("connect-bad-device", "connect-bad-device@example.com")
+    set_trusted_device(user)
+    client = api_client_for(user)
+
+    response = client.post(
+        reverse("users:api_push_channel_connect"),
+        {"trusted_device_id": "dev_short"},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_device_id"
+    assert "device_id" in response.json()["detail"]
+    user.refresh_from_db()
+    assert user.trusted_device_id == TRUSTED_DEVICE_ID
+    assert not PushChannelRequest.objects.filter(user=user).exists()
+    assert user.push_topic is None
+
+
+@pytest.mark.django_db
 def test_status_endpoint_tracks_confirmation(identity_env):
     """Опрос статуса показывает connected после подтверждения приложением."""
     user = make_user("status-api", "status-api@example.com")

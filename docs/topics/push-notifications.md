@@ -29,6 +29,7 @@ created: 2026-12-15
 - **31.12 синхронизация агентских файлов:** универсальные файлы обновлены из `_agent-kit\Старт нового проекта`, локальный режим одной модели сохранён; код темы не менялся.
 - **31.12 `channel_id` в push:** по требованию MobileGateway (`rustore-notification-channel-requirements.md`) в `notification` обычных напоминаний добавлен `channel_id: "mg_notifications"` (канал `IMPORTANCE_HIGH` для heads-up); `channel_disabled` остался data-only. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 117 passed.
 - **31.12 дизайн всплывающих окон:** окна сообщений (`#notificationModal`, `#limitErrorModal`, `#pastTimeWarningModal`) сужены до 420px против 500px у модальных окон профиля/задачи; обновлён cache-buster `tasks.css`.
+- **31.12 сохранение `device_id` при включении галочки:** `profile.js` передаёт введённое значение в `POST /users/api/v1/push-channel/connect/`; сервер валидирует и сохраняет его до `start_connection()`, при ошибке возвращает 400 без создания заявки. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 119 passed.
 
 ## Блокировка
 Нет. Все вводные получены: приватный ключ записан в локальный `.env`, endpoints и протокол согласованы, границы — только Daily Journal.
@@ -48,3 +49,6 @@ created: 2026-12-15
 - Агентный workflow и темы (31.12): обновлены `AGENTS.md`, `docs/workflow.md`, `КОМАНДЫ.md`, `ИНСТРУКЦИЯ.md` и команды `/o/*` из `_agent-kit\Старт нового проекта`; статус той темы не менялся.
 - FCM (31.12): обновлены общие файлы `daily/tasks.py`, `daily/tests.py`, `docs/fcm-plan.md`, `docs/mobilegateway.md` (`channel_id: "mg_notifications"`); статус той темы не менялся.
 - Почта на VPS (31.12): обновлён общий файл `daily/tasks.py` (`channel_id` в push-напоминании); статус той темы не менялся.
+- FCM (31.12): обновлены общие файлы `users/views.py`, `users/tests.py`, `docs/deployment.md`, `static/daily/js/profile.js` (сохранение введённого `device_id` перед connect); статус той темы не менялся.
+- Почта на VPS (31.12): обновлён общий файл `docs/deployment.md`; статус той темы не менялся.
+- Диагностика (31.12): обновлён общий файл `docs/deployment.md`; статус той темы не менялся.

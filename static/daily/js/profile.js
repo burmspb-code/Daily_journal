@@ -61,7 +61,9 @@ document.addEventListener('DOMContentLoaded', function() {
         };
         return fetch(url, { ...options, headers }).then(response => {
             if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
+                return response.json().catch(() => ({})).then(data => {
+                    throw new Error(data.detail || `HTTP ${response.status}`);
+                });
             }
             return response.json();
         });
@@ -145,7 +147,19 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
         if (pushCheckbox.checked) {
-            apiRequest('/users/api/v1/push-channel/connect/', { method: 'POST' })
+            const deviceIdInput = profileFormContainer
+                ? profileFormContainer.querySelector('[name=trusted_device_id]')
+                : null;
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+            };
+            if (deviceIdInput) {
+                options.body = JSON.stringify({
+                    trusted_device_id: deviceIdInput.value,
+                });
+            }
+            apiRequest('/users/api/v1/push-channel/connect/', options)
                 .then(data => {
                     waitSeconds = data.wait_seconds || 180;
                     if (connectArtifacts) {
@@ -161,9 +175,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     startCountdown();
                     startConnectPolling();
                 })
-                .catch(() => {
+                .catch(error => {
                     pushCheckbox.checked = false;
-                    notify('Не удалось начать подключение', 'error');
+                    notify(error.message || 'Не удалось начать подключение', 'error');
                 });
             return;
         }

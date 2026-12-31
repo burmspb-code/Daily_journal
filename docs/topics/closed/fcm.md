@@ -66,3 +66,4 @@ created: 2026-12-10
 - Подключение Push-уведомлений (15.12): создана новая тема для продолжения push-канала; статус этой темы не менялся.
 - Диагностика (17.12): обновлены `docs/deployment.md` (вход через Tailscale) и `.github/workflows/deploy.yml` (отключён автодеплой по `push`); статус той темы не менялся.
 - Подключение Push-уведомлений (31.12): обновлены `daily/tasks.py`, `daily/tests.py`, `docs/fcm-plan.md` и `docs/mobilegateway.md` (`channel_id: "mg_notifications"`); статус той темы не менялся.
+- Подключение Push-уведомлений (31.12): обновлены `users/views.py`, `users/tests.py`, `docs/deployment.md` и `static/daily/js/profile.js` (сохранение введённого `device_id` перед connect); статус той темы не менялся.
