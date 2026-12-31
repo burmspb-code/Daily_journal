@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 # Единый таймаут для всех исходящих HTTP-запросов к внешним сервисам
 REQUEST_TIMEOUT = 15
 
+# Канал IMPORTANCE_HIGH в MobileGateway: без него RuStore SDK 7.6.0
+# использует default_notification_channel с IMPORTANCE_DEFAULT (нет heads-up).
+RUSTORE_NOTIFICATION_CHANNEL_ID = "mg_notifications"
+
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
 def refresh_identity_trust(self) -> None:
@@ -306,7 +310,11 @@ def send_telegram_notification(self, attempt_id: int, chat_id: str,
 def _rustore_message(
     topic: str, task_name: str, deadline: str, is_late: bool, task_id: int | None
 ) -> dict:
-    """Формирует тело пуша-напоминания для публикации в топик пользователя."""
+    """Формирует тело пуша-напоминания для публикации в топик пользователя.
+
+    Поле ``notification.channel_id`` направляет уведомление в канал
+    ``mg_notifications`` MobileGateway (IMPORTANCE_HIGH, heads-up-баннер).
+    """
     title = (
         "Пропущенное напоминание — Daily Journal"
         if is_late
@@ -317,6 +325,7 @@ def _rustore_message(
         "notification": {
             "title": title,
             "body": f"{header}\n\nЗадача: {task_name}\nДедлайн: {deadline}",
+            "channel_id": RUSTORE_NOTIFICATION_CHANNEL_ID,
         },
         "data": {
             "topic": topic,

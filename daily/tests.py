@@ -339,6 +339,7 @@ def test_send_rustore_notification_publishes_to_topic(user):
     assert message["notification"]["title"] == "Напоминание — Daily Journal"
     assert "Позвонить в банк" in message["notification"]["body"]
     assert "2026-12-11 14:30" in message["notification"]["body"]
+    assert message["notification"]["channel_id"] == "mg_notifications"
     assert message["data"] == {
         "topic": topic,
         "provider": "daily_journal",
@@ -364,6 +365,7 @@ def test_send_rustore_notification_marks_late_payload(user):
     message = post.call_args.kwargs["json"]["message"]
     assert message["notification"]["title"] == "Пропущенное напоминание — Daily Journal"
     assert "⚠️ Пропущенное напоминание!" in message["notification"]["body"]
+    assert message["notification"]["channel_id"] == "mg_notifications"
     assert message["data"]["topic"] == topic
     assert message["data"]["is_late"] == "1"
 
