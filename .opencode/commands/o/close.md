@@ -1,6 +1,6 @@
 ---
 description: Закрыть текущую тему — финиш, архив и коммит
-model: zai/glm-4.7-flash
+model: opencode/hy4-flash-free
 ---
 
 Выполни сценарий «`/o/close`» из `docs/workflow.md`: сначала `/o/finish`, затем `status: closed`, итог в карточку, перенос файла в `docs/topics/closed/`, обновление реестра и коммит.

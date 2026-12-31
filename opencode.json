@@ -27,21 +27,21 @@
     },
     "interviewer": {
       "mode": "subagent",
-      "model": "zai/glm-4.7-flash",
+      "model": "opencode/hy4-flash-free",
       "description": "Ведёт стартовый опрос по шаблону и готовит структуру темы"
     },
     "finisher": {
       "mode": "subagent",
-      "model": "zai/glm-4.7-flash",
+      "model": "opencode/hy4-flash-free",
       "description": "Запускает тесты и делает git commit"
     },
     "session_compactor": {
       "mode": "subagent",
-      "model": "zai/glm-4.7-flash",
+      "model": "opencode/hy4-flash-free",
       "description": "Компактизация сессий по запросу пользователя"
     },
     "compaction": {
-      "model": "zai/glm-4.7-flash"
+      "model": "opencode/hy4-flash-free"
     }
   },
   "compaction": {
