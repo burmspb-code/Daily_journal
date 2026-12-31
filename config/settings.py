@@ -51,7 +51,8 @@ RUSTORE_PROJECT_ID = os.getenv("RUSTORE_PROJECT_ID")
 RUSTORE_SERVICE_TOKEN = os.getenv("RUSTORE_SERVICE_TOKEN")
 # Время жизни пуша: по умолчанию RuStore хранит сообщение 4 недели, что
 # недопустимо для напоминаний — просроченный пуш может прийти через месяц.
-RUSTORE_PUSH_TTL = os.getenv("RUSTORE_PUSH_TTL", "1h")
+# Формат duration RuStore: "3600s" (не "1h").
+RUSTORE_PUSH_TTL = os.getenv("RUSTORE_PUSH_TTL", "3600s")
 # Базовый адрес для endpoint подтверждения канала в QR-коде. Хост обязан
 # входить в whitelist MobileGateway; схема только HTTPS.
 # Дефолт — рабочий хост VPS; на mib-server значение задаётся в .env.

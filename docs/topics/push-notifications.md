@@ -27,7 +27,7 @@ created: 2026-12-15
 - **16.12 доверенное устройство:** поле `CustomUser.trusted_device_id` (`dev_<32 hex>`, миграция `users/0012`), валидация `users/device_id.py`, проверки `identity.device_id == proof.device_id` и `proof.device_id == trusted_device_id` в `confirm_channel()` до пометки заявки, коды ошибок `{"error": ..., "detail": ...}`. QR не выдаётся без device_id. Тесты дополнены — 114 passed.
 - **17.12 подпись proof:** `request_id` включён в подпись proof; переходного режима нет — подпись без `request_id` и proof с подменённым `request_id` отклоняются. Тесты: 117 passed.
 - **31.12 синхронизация агентских файлов:** универсальные файлы обновлены из `_agent-kit\Старт нового проекта`, локальный режим одной модели сохранён; код темы не менялся.
-- **31.12 `channel_id` в push:** по требованию MobileGateway (`rustore-notification-channel-requirements.md`) в `notification` обычных напоминаний добавлен `channel_id: "mg_notifications"` (канал `IMPORTANCE_HIGH` для heads-up); `channel_disabled` остался data-only. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 117 passed.
+- **31.12 `channel_id` и TTL в push:** по обновлённой инструкции MobileGateway (`rustore-notification-channel-requirements.md`) `channel_id: "mg_notifications"` перенесён в `message.android.notification.channel_id` (в `message.notification` API игнорирует это поле), TTL переведён в duration `"3600s"` (`"1h"` неверный формат); `channel_disabled` остался data-only с `android.ttl`. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 119 passed.
 - **31.12 дизайн всплывающих окон:** окна сообщений (`#notificationModal`, `#limitErrorModal`, `#pastTimeWarningModal`) сужены до 420px против 500px у модальных окон профиля/задачи; обновлён cache-buster `tasks.css`.
 - **31.12 сохранение `device_id` при включении галочки:** `profile.js` передаёт введённое значение в `POST /users/api/v1/push-channel/connect/`; сервер валидирует и сохраняет его до `start_connection()`, при ошибке возвращает 400 без создания заявки. Проверки: `ruff check .` чисто, `poetry run pytest -q` — 119 passed.
 
@@ -35,7 +35,7 @@ created: 2026-12-15
 Нет. Все вводные получены: приватный ключ записан в локальный `.env`, endpoints и протокол согласованы, границы — только Daily Journal.
 
 ## Следующий шаг
-Обновить MobileGateway на подпись proof с `request_id` и деплой сервера синхронно (переходного режима нет). Smoke по `docs/mobilegateway.md`: пользователь вводит `device_id` из MobileGateway → QR → confirm доверенным устройством с подписью, включающей `request_id`; чужое устройство получает `device_not_allowed` и не сжигает QR.
+Обновить MobileGateway на подпись proof с `request_id` и деплой сервера синхронно (переходного режима нет). Перед деплоем заменить `RUSTORE_PUSH_TTL=1h` на `3600s` в `.env` на серверах (иначе старое значение перекроет дефолт). Smoke по `docs/mobilegateway.md`: пользователь вводит `device_id` из MobileGateway → QR → confirm доверенным устройством с подписью, включающей `request_id`; чужое устройство получает `device_not_allowed` и не сжигает QR; свежий reminder даёт heads-up-баннер и `notification_channel_diagnostics` (`mg=4`).
 
 ## Файлы
 - `docs/fcm-plan.md`, `docs/mobilegateway.md`, `docs/deployment.md`, `docs/decisions.md`

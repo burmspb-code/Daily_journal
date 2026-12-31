@@ -48,7 +48,7 @@ EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 # на проверке настроек до мока HTTP-клиента.
 RUSTORE_PROJECT_ID = "test-project"
 RUSTORE_SERVICE_TOKEN = "test-service-token"  # noqa: S105 — тестовый мок, не секрет
-RUSTORE_PUSH_TTL = "1h"
+RUSTORE_PUSH_TTL = "3600s"
 PUSH_CHANNEL_BASE_URL = "https://194.58.223.7"
 
 _TEST_KEY = Ed25519PrivateKey.generate()

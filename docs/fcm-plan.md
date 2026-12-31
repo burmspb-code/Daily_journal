@@ -129,7 +129,7 @@ QR отдаётся отдельным web view (например, `GET /users/p
 
 Оставляем/переделываем:
 
-- `send_rustore_notification(attempt_id, push_topic, task_name, deadline, is_late, task_id)` — публикация через `users.rustore_topics.publish` с `notification` (включая `channel_id: "mg_notifications"`)/`data`/`android.ttl`. Обязательные поля `data` (все строки): `topic`, `sender`, `type="reminder"`, `task_id`, `deadline`, `is_late`. Flutter-плагин `flutter_rustore_push` не пробрасывает `RemoteMessage.from`, поэтому маршрутизация идёт через `data["topic"]`. Дедупликация в приложении — по `(topic, task_id, deadline)`. **Перед публикацией перепроверять `attempt.task.owner.fcm_notifications`**: если флаг выключен, записать `failed` с текстом «Канал RuStore отключён пользователем» и не отправлять. Ретраи — только 429/5xx/сеть; 400/403 терминальные.
+- `send_rustore_notification(attempt_id, push_topic, task_name, deadline, is_late, task_id)` — публикация через `users.rustore_topics.publish` с `notification`/`data`/`android` (`ttl="3600s"`, `notification.channel_id="mg_notifications"`). Обязательные поля `data` (все строки): `topic`, `sender`, `type="reminder"`, `task_id`, `deadline`, `is_late`. Flutter-плагин `flutter_rustore_push` не пробрасывает `RemoteMessage.from`, поэтому маршрутизация идёт через `data["topic"]`. Дедупликация в приложении — по `(topic, task_id, deadline)`. **Перед публикацией перепроверять `attempt.task.owner.fcm_notifications`**: если флаг выключен, записать `failed` с текстом «Канал RuStore отключён пользователем» и не отправлять. Ретраи — только 429/5xx/сеть; 400/403 терминальные.
 - `send_push_channel_control(user_id, control_type)` — publish в `user.push_topic` **без секции `notification`**, но с `android.ttl`. В `data`: `type="channel_disabled"`, `v="1"`, `topic`, `sender`. Attempted не создаётся. MobileGateway по этому сообщению полностью удаляет канал и его историю; вернуть канал можно только повторным сканированием QR. Запускается из `disable_channel`.
 
 Удаляем: `subscribe_rustore_topic`, `unsubscribe_rustore_token`, `sync_rustore_subscriptions`, `send_rustore_notification_to_tokens`.
@@ -148,7 +148,7 @@ QR отдаётся отдельным web view (например, `GET /users/p
 ## 8. Тесты
 
 - `users/tests.py`: генерация канала, confirm валидным/невалидным кодом, повторный confirm тем же кодом, throttle, topic и `sender` в ответе; включение/выключение галочки через `/me/` и веб-профиль; ротация при повторном включении; `channel_disabled` control-задача.
-- `daily/tests.py`: публикация в `push_topic`, payload (`title`, `body`, `data` с `topic`/`sender`/`type`/`task_id`/`deadline`/`is_late`, `ttl=1h`), флаговая проверка перед отправкой, data-only control-сообщение с `topic`/`sender` и `ttl`, ретраи 429/5xx, терминальные 400/403, отсутствие attempt при выключенном флаге.
+- `daily/tests.py`: публикация в `push_topic`, payload (`title`, `body`, `data` с `topic`/`sender`/`type`/`task_id`/`deadline`/`is_late`, `ttl=3600s`), флаговая проверка перед отправкой, data-only control-сообщение с `topic`/`sender` и `ttl`, ретраи 429/5xx, терминальные 400/403, отсутствие attempt при выключенном флаге.
 - `users/rustore_topics.py`: тест URL/заголовков/разбора ответа.
 - Миграции: data-миграция генерации каналов для существующих пользователей.
 - Проверки: `ruff check .`, `poetry run pytest -q`, `makemigrations --check --dry-run`, `manage.py check`, `spectacular --validate`, AST-аудит docstrings новых функций/классов.

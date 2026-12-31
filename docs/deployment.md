@@ -45,7 +45,7 @@
 - Переменные задаются в `/opt/daily_journal/.env` (или через CI/CD), в git не коммитятся:
   - `RUSTORE_PROJECT_ID=...`
   - `RUSTORE_SERVICE_TOKEN=...`
-  - `RUSTORE_PUSH_TTL=1h` — время жизни пуша; без поля RuStore хранит сообщение до 4 недель.
+  - `RUSTORE_PUSH_TTL=3600s` — время жизни пуша в формате duration RuStore (`"1h"` не поддерживается); без поля RuStore хранит сообщение до 7 дней.
   - `PUSH_CHANNEL_BASE_URL` — HTTPS-хост для endpoint в QR. На VPS это `https://194.58.223.7` (`server_name` nginx и хост сертификата); домен `burm-server.com` в whitelist MobileGateway сейчас **не резолвится**. На mib-server адрес `https://journal.mibdev.crazedns.ru`; whitelist хостов в MobileGateway снят 13.12, добавлять его не нужно.
   - `PUSH_CHANNEL_SIGNING_KEY` — приватный Ed25519-ключ в base64 PEM для подписи конверта v4 и подписанного ответа. Секрет, только на сервере, в git не коммитится.
   - `PUSH_CHANNEL_KEY_ID=mg1` — прежний идентификатор ключа v3; в конверте v4 используется `cert.kid` из настроек.

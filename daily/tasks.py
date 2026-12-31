@@ -19,9 +19,11 @@ logger = logging.getLogger(__name__)
 # Единый таймаут для всех исходящих HTTP-запросов к внешним сервисам
 REQUEST_TIMEOUT = 15
 
-# Канал IMPORTANCE_HIGH в MobileGateway: без него RuStore SDK 7.6.0
-# использует default_notification_channel с IMPORTANCE_DEFAULT (нет heads-up).
+# Канал IMPORTANCE_HIGH в MobileGateway: RuStore SDK выбирает channelId
+# из message.android.notification.channel_id (в message.notification поле
+# не поддерживается и молча отбрасывается API).
 RUSTORE_NOTIFICATION_CHANNEL_ID = "mg_notifications"
+RUSTORE_DEFAULT_TTL = "3600s"
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
@@ -312,8 +314,9 @@ def _rustore_message(
 ) -> dict:
     """Формирует тело пуша-напоминания для публикации в топик пользователя.
 
-    Поле ``notification.channel_id`` направляет уведомление в канал
-    ``mg_notifications`` MobileGateway (IMPORTANCE_HIGH, heads-up-баннер).
+    ``android.notification.channel_id`` направляет уведомление в канал
+    ``mg_notifications`` MobileGateway (IMPORTANCE_HIGH, heads-up-баннер);
+    ``android.ttl`` задаётся в формате duration (``3600s``).
     """
     title = (
         "Пропущенное напоминание — Daily Journal"
@@ -325,7 +328,6 @@ def _rustore_message(
         "notification": {
             "title": title,
             "body": f"{header}\n\nЗадача: {task_name}\nДедлайн: {deadline}",
-            "channel_id": RUSTORE_NOTIFICATION_CHANNEL_ID,
         },
         "data": {
             "topic": topic,
@@ -335,7 +337,10 @@ def _rustore_message(
             "deadline": deadline,
             "is_late": "1" if is_late else "0",
         },
-        "android": {"ttl": getattr(settings, "RUSTORE_PUSH_TTL", "1h")},
+        "android": {
+            "ttl": getattr(settings, "RUSTORE_PUSH_TTL", RUSTORE_DEFAULT_TTL),
+            "notification": {"channel_id": RUSTORE_NOTIFICATION_CHANNEL_ID},
+        },
     }
 
 
@@ -348,7 +353,7 @@ def _rustore_control_message(control_type: str, topic: str) -> dict:
             "topic": topic,
             "provider": PROVIDER,
         },
-        "android": {"ttl": getattr(settings, "RUSTORE_PUSH_TTL", "1h")},
+        "android": {"ttl": getattr(settings, "RUSTORE_PUSH_TTL", RUSTORE_DEFAULT_TTL)},
     }
 
 

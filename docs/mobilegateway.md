@@ -125,8 +125,7 @@ Content-Type: application/json
 {
   "notification": {
     "title": "Напоминание — Daily Journal",
-    "body": "...",
-    "channel_id": "mg_notifications"
+    "body": "..."
   },
   "data": {
     "topic": "dj_a3f9c1...",
@@ -136,11 +135,15 @@ Content-Type: application/json
     "deadline": "2026-12-12 14:30",
     "is_late": "0"
   },
-  "android": {"ttl": "1h"}
+  "android": {
+    "ttl": "3600s",
+    "notification": {"channel_id": "mg_notifications"}
+  }
 }
 ```
 
-- `notification.channel_id` обязателен и равен `mg_notifications`: канал `IMPORTANCE_HIGH` в MobileGateway, иначе RuStore SDK 7.6.0 показывает уведомление только в шторке, без heads-up-баннера, звука и вибрации.
+- `android.notification.channel_id` обязателен и равен `mg_notifications`: канал `IMPORTANCE_HIGH` в MobileGateway, иначе RuStore SDK показывает уведомление только в шторке, без heads-up-баннера, звука и вибрации. В `message.notification` поле `channel_id` не поддерживается и молча игнорируется API.
+- `android.ttl` задаётся в формате duration (`"3600s"`); `"1h"` неверный формат.
 - Обязательные поля `data`: `topic`, `task_id`, `type`. Опциональные: `deadline`, `is_late`, `source`, любые другие — попадают в `extra`.
 - `sender` в `data` отсутствует: имя берётся из записи канала, найденной по `topic`.
 - Дедупликация: по `(topic, task_id, deadline)`. Deep link не используется — тап открывает список уведомлений в MobileGateway.
